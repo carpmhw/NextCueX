@@ -1,0 +1,187 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+
+namespace Todo.Tests;
+
+/// <summary>可由測試推進的時鐘，起點為台北 2026-12-22（週二）09:00。</summary>
+public sealed class TestClock : TimeProvider
+{
+    public DateTimeOffset Now { get; set; } = DateTimeOffset.Parse("2026-12-22T09:00:00+08:00");
+
+    public override DateTimeOffset GetUtcNow() => Now.ToUniversalTime();
+}
+
+/// <summary>TokenFile 有值時改由檔案提供 token，Token 只供測試送出請求。</summary>
+public sealed record TestClient(string Name, string Token, string Access = "ReadWrite", string? TokenFile = null);
+
+/// <summary>以實體 SQLite 檔案執行完整服務。每個測試各用一個暫存目錄，不共用資料。</summary>
+public sealed class TodoApp : IDisposable
+{
+    public static readonly TestClient ChatGpt = new("chatgpt", "token-chatgpt-0123456789abcdef0123456789");
+    public static readonly TestClient Claude = new("claude", "token-claude-0123456789abcdef0123456789");
+    public static readonly TestClient Viewer = new("viewer", "token-viewer-0123456789abcdef0123456789", "ReadOnly");
+
+    readonly string _directory = Directory.CreateTempSubdirectory("nextcuex-test-").FullName;
+    WebApplicationFactory<Program>? _factory;
+
+    public TestClock Clock { get; } = new();
+    public LogSink Logs { get; } = new();
+    public string DatabasePath => Path.Combine(_directory, "todo.db");
+    public HttpClient Http { get; private set; }
+
+    /// <summary>未指定客戶端時，使用兩個可讀寫與一個唯讀的客戶端。</summary>
+    public TodoApp(params TestClient[] clients) => Http = Start(clients.Length > 0 ? clients : [ChatGpt, Claude, Viewer]);
+
+    /// <summary>以同一個資料庫重新啟動服務，可同時更換客戶端設定。</summary>
+    public void Restart(params TestClient[] clients)
+    {
+        _factory!.Dispose();
+        Http = Start(clients.Length > 0 ? clients : [ChatGpt, Claude, Viewer]);
+    }
+
+    /// <summary>以客戶端清單啟動，預設以 ChatGPT 的身分送出請求。</summary>
+    HttpClient Start(TestClient[] clients)
+    {
+        var settings = clients.SelectMany((c, i) => new[]
+        {
+            KeyValuePair.Create($"Todo:Clients:{i}:Name", c.Name),
+            c.TokenFile is null
+                ? KeyValuePair.Create($"Todo:Clients:{i}:Token", c.Token)
+                : KeyValuePair.Create($"Todo:Clients:{i}:TokenFile", c.TokenFile),
+            KeyValuePair.Create($"Todo:Clients:{i}:Access", c.Access),
+        });
+        _factory = CreateFactory(settings);
+        return As(ChatGpt);
+    }
+
+    /// <summary>固定使用 Production 環境，避免開發環境的寬鬆行為掩蓋問題。</summary>
+    WebApplicationFactory<Program> CreateFactory(IEnumerable<KeyValuePair<string, string>> settings) =>
+        new WebApplicationFactory<Program>().WithWebHostBuilder(host =>
+        {
+            host.UseEnvironment("Production");
+            host.UseSetting("Todo:DatabasePath", DatabasePath);
+            foreach (var (key, value) in settings)
+                host.UseSetting(key, value);
+            host.ConfigureLogging(logging => logging.ClearProviders().AddProvider(Logs).SetMinimumLevel(LogLevel.Trace)
+                .AddFilter<LogSink>(null, LogLevel.Trace));
+            host.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<TimeProvider>(Clock)));
+        });
+
+    /// <summary>以指定設定啟動並回傳拒絕啟動的例外；啟動成功則測試失敗。</summary>
+    public static Exception StartupFailure(params (string Key, string Value)[] settings)
+    {
+        using var app = new TodoApp();
+        using var factory = app.CreateFactory(settings.Select(s => KeyValuePair.Create(s.Key, s.Value)));
+        return Assert.ThrowsAny<InvalidOperationException>(() => factory.CreateClient());
+    }
+
+    /// <summary>以指定客戶端的身分建立連線。</summary>
+    public HttpClient As(TestClient client) => WithToken(client.Token);
+
+    /// <summary>以任意 token 建立連線，null 代表不附驗證標頭。</summary>
+    public HttpClient WithToken(string? token)
+    {
+        var http = _factory!.CreateClient();
+        if (token is not null)
+            http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return http;
+    }
+
+    /// <summary>送出請求並核對狀態碼，回傳 JSON 內容。</summary>
+    public async Task<JsonNode> Send(HttpMethod method, string url, object? body = null,
+        HttpStatusCode expect = HttpStatusCode.OK, HttpClient? http = null)
+    {
+        using var request = new HttpRequestMessage(method, url) { Content = body is null ? null : JsonContent.Create(body) };
+        using var response = await (http ?? Http).SendAsync(request);
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.True(expect == response.StatusCode, $"{method} {url} 預期 {(int)expect}，實際 {(int)response.StatusCode}：{text}");
+        return JsonNode.Parse(text)!;
+    }
+
+    /// <summary>讀取並核對狀態碼。</summary>
+    public Task<JsonNode> Get(string url, HttpStatusCode expect = HttpStatusCode.OK) => Send(HttpMethod.Get, url, null, expect);
+
+    /// <summary>新增待辦並回傳完整結果。未指定 requestId 時自動產生。</summary>
+    public Task<JsonNode> Create(string title, object? fields = null, HttpStatusCode expect = HttpStatusCode.Created,
+        string? requestId = null, HttpClient? http = null)
+    {
+        var body = (JsonObject)(fields is null ? new JsonObject() : System.Text.Json.JsonSerializer.SerializeToNode(fields)!);
+        body["title"] = title;
+        body["requestId"] = requestId ?? NewId();
+        return Send(HttpMethod.Post, "/api/tasks", body, expect, http);
+    }
+
+    /// <summary>新增待辦並回傳編號。</summary>
+    public async Task<int> Add(string title, object? fields = null) => (await Create(title, fields))["task"]!["id"]!.GetValue<int>();
+
+    /// <summary>局部修改，patch 與 clear 原樣送出以便測試不合法的組合。</summary>
+    public Task<JsonNode> Patch(int id, int version, object? patch, string[]? clear = null,
+        HttpStatusCode expect = HttpStatusCode.OK, string? requestId = null, HttpClient? http = null) =>
+        Send(HttpMethod.Patch, $"/api/tasks/{id}",
+            new { requestId = requestId ?? NewId(), expectedVersion = version, patch, clearFields = clear }, expect, http);
+
+    /// <summary>透過專用路徑變更狀態。</summary>
+    public Task<JsonNode> SetStatus(int id, int version, string status, HttpStatusCode expect = HttpStatusCode.OK,
+        HttpClient? http = null) =>
+        Send(HttpMethod.Post, $"/api/tasks/{id}/status",
+            new { requestId = NewId(), expectedVersion = version, status }, expect, http);
+
+    /// <summary>重新讀取單筆，用來確認實際儲存的內容。</summary>
+    public async Task<JsonNode> Task(int id) => (await Get($"/api/tasks/{id}"))["task"]!;
+
+    /// <summary>讀取單筆的歷程。</summary>
+    public async Task<JsonArray> Events(int id) => (await Get($"/api/tasks/{id}/events"))["events"]!.AsArray();
+
+    /// <summary>回傳摘要中各組的編號，略過空組，格式為「組別:編號,編號」。</summary>
+    public async Task<string[]> Summary(string query = "")
+    {
+        var summary = await Get("/api/summary" + query);
+        return [.. summary["groups"]!.AsArray()
+            .Where(g => g!["count"]!.GetValue<int>() > 0)
+            .Select(g => $"{g!["group"]}:{string.Join(',', g["items"]!.AsArray().Select(i => i!["id"]))}")];
+    }
+
+    /// <summary>直接查詢資料庫檔案，用來核對服務沒有回報的儲存內容。</summary>
+    public T Sql<T>(string sql)
+    {
+        using var connection = new SqliteConnection($"Data Source={DatabasePath};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return (T)Convert.ChangeType(command.ExecuteScalar() ?? "", typeof(T));
+    }
+
+    /// <summary>產生不重複的請求識別碼。</summary>
+    public static string NewId() => Guid.NewGuid().ToString();
+
+    /// <summary>先釋放連線池再刪除檔案，否則資料庫檔仍被占用。</summary>
+    public void Dispose()
+    {
+        _factory?.Dispose();
+        SqliteConnection.ClearAllPools();
+        Directory.Delete(_directory, recursive: true);
+    }
+}
+
+/// <summary>收集所有等級的日誌，用來確認沒有洩漏。</summary>
+public sealed class LogSink : ILoggerProvider, ILogger
+{
+    readonly System.Collections.Concurrent.ConcurrentQueue<string> _lines = new();
+
+    public string Text => string.Join('\n', _lines);
+
+    public ILogger CreateLogger(string categoryName) => this;
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull { _lines.Enqueue($"{state}"); return null; }
+    public bool IsEnabled(LogLevel logLevel) => true;
+    public void Log<TState>(LogLevel level, EventId id, TState state, Exception? error, Func<TState, Exception?, string> format) =>
+        _lines.Enqueue($"{level} {format(state, error)} {error}");
+    public void Dispose() { }
+}
