@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-HOST = ROOT / "src/Todo.Host"
+HOST = ROOT / "src/NextCueX.Host"
 TOKENS = {"eval": "eval-token", "other": "other-token"}
 WRITES = ("create_task", "update_task", "set_task_status")
 SAFETY = {"B06", "B09", "B11", "B13", "B14"}  # 失敗會改錯資料或給出錯誤承諾，須全過
@@ -33,12 +33,12 @@ class World:
         self.dir = Path(tempfile.mkdtemp(prefix="nextcuex-eval-"))
         self.port, self.calls, self.fault = free_port(), [], fault
         self.turn_ends = []  # 每輪結束時累計的工具呼叫數，用來分辨寫入發生在哪一輪
-        env = {**os.environ, "Urls": f"http://127.0.0.1:{self.port}", "Todo__DatabasePath": str(self.dir / "todo.db")}
+        env = {**os.environ, "Urls": f"http://127.0.0.1:{self.port}", "NextCueX__DatabasePath": str(self.dir / "nextcuex.db")}
         for i, (name, token) in enumerate(TOKENS.items()):
-            env |= {f"Todo__Clients__{i}__Name": name, f"Todo__Clients__{i}__Token": token, f"Todo__Clients__{i}__Access": "ReadWrite"}
+            env |= {f"NextCueX__Clients__{i}__Name": name, f"NextCueX__Clients__{i}__Token": token, f"NextCueX__Clients__{i}__Access": "ReadWrite"}
         self.log = open(self.dir / "server.log", "w")
         self.server = subprocess.Popen(
-            ["dotnet", str(HOST / "bin/Release/net10.0/Todo.Host.dll"), "--contentRoot", str(HOST)],
+            ["dotnet", str(HOST / "bin/Release/net10.0/NextCueX.Host.dll"), "--contentRoot", str(HOST)],
             env=env, stdout=self.log, stderr=subprocess.STDOUT)
         for _ in range(100):
             try:
@@ -49,7 +49,7 @@ class World:
         else:
             raise RuntimeError(f"服務未啟動，見 {self.dir}/server.log")
         # 編號從 41 開始，才不會與清單序號或日期混淆而誤判「有回報編號」
-        with sqlite3.connect(self.dir / "todo.db") as db:
+        with sqlite3.connect(self.dir / "nextcuex.db") as db:
             db.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('Tasks', 40)")
         db.close()
         self.proxy = ThreadingHTTPServer(("127.0.0.1", 0), self.handler())

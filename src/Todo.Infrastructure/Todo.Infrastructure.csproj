@@ -1,6 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <ItemGroup>
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" />
-    <ProjectReference Include="../Todo.Core/Todo.Core.csproj" />
-  </ItemGroup>
-</Project>

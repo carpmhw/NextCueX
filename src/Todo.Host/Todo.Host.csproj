@@ -1,8 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk.Web">
-  <ItemGroup>
-    <!-- 只供 dotnet ef 產生遷移，不會隨服務發佈。 -->
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16" PrivateAssets="all" />
-    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.5.0" />
-    <ProjectReference Include="../Todo.Infrastructure/Todo.Infrastructure.csproj" />
-  </ItemGroup>
-</Project>

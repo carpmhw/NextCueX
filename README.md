@@ -19,25 +19,25 @@ dotnet test --configuration Release --no-build
 每個客戶端使用各自的名稱與 token。未設定、重複，或使用保留名稱 `system` 時，服務會拒絕啟動。
 
 ```bash
-export Todo__DatabasePath=/tmp/nextcuex/todo.db
-export Todo__Clients__0__Name=chatgpt
-export Todo__Clients__0__Token="$(openssl rand -hex 32)"
-export Todo__Clients__0__Access=ReadWrite      # 或 ReadOnly
-dotnet run --project src/Todo.Host --configuration Release --no-build
+export NextCueX__DatabasePath=/tmp/nextcuex/nextcuex.db
+export NextCueX__Clients__0__Name=chatgpt
+export NextCueX__Clients__0__Token="$(openssl rand -hex 32)"
+export NextCueX__Clients__0__Access=ReadWrite      # 或 ReadOnly
+dotnet run --project src/NextCueX.Host --configuration Release --no-build
 ```
 
-服務預設監聽 `http://127.0.0.1:5180`，啟動時會自動套用資料庫遷移。要改用 secret 檔，以 `Todo__Clients__0__TokenFile` 指定檔案路徑，並移除 `Token`。
+服務預設監聽 `http://127.0.0.1:5180`，啟動時會自動套用資料庫遷移。要改用 secret 檔，以 `NextCueX__Clients__0__TokenFile` 指定檔案路徑，並移除 `Token`。
 
 更換 token 時保留名稱並重啟，歷程仍會歸在同一客戶端。移除該筆設定並重啟即可單獨撤銷。
 
-服務只接受允許清單內的 Host 與 Origin，其他請求一律回 403。預設允許本機名稱、不允許任何瀏覽器來源，可用 `Todo__AllowedHosts` 與 `Todo__AllowedOrigins` 覆寫，多個值以分號分隔。
+服務只接受允許清單內的 Host 與 Origin，其他請求一律回 403。預設允許本機名稱、不允許任何瀏覽器來源，可用 `NextCueX__AllowedHosts` 與 `NextCueX__AllowedOrigins` 覆寫，多個值以分號分隔。
 
 ## 連接 AI 客戶端
 
 MCP 端點為 `http://127.0.0.1:5180/mcp`（Streamable HTTP），使用與 REST 相同的 token。以 Claude Code 為例：
 
 ```bash
-claude mcp add --transport http nextcuex http://127.0.0.1:5180/mcp --header "Authorization: Bearer $Todo__Clients__0__Token"
+claude mcp add --transport http nextcuex http://127.0.0.1:5180/mcp --header "Authorization: Bearer $NextCueX__Clients__0__Token"
 ```
 
 | 工具 | 類型 | 用途 |
@@ -66,7 +66,7 @@ claude mcp add --transport http nextcuex http://127.0.0.1:5180/mcp --header "Aut
 | `/api/summary` | GET | 摘要，可用 `date` 與 `range=day` 或 `week` |
 
 ```bash
-api() { curl -sS -H "Authorization: Bearer $Todo__Clients__0__Token" -H 'Content-Type: application/json' "$@"; echo; }
+api() { curl -sS -H "Authorization: Bearer $NextCueX__Clients__0__Token" -H 'Content-Type: application/json' "$@"; echo; }
 
 api http://127.0.0.1:5180/api/tasks -d '{"requestId":"demo-1","title":"更新 NAS 憑證","dueDate":"2026-12-26"}'
 api -X PATCH http://127.0.0.1:5180/api/tasks/1 -d '{"requestId":"demo-2","expectedVersion":1,"patch":{"priority":"High"},"clearFields":["due"]}'
@@ -87,7 +87,7 @@ api 'http://127.0.0.1:5180/api/summary?range=week'
 
 ```bash
 dotnet tool restore
-dotnet ef migrations add <名稱> --project src/Todo.Infrastructure --startup-project src/Todo.Host
+dotnet ef migrations add <名稱> --project src/NextCueX.Infrastructure --startup-project src/NextCueX.Host
 ```
 
 ## 對話評測

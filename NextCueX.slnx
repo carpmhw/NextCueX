@@ -1,10 +1,10 @@
 <Solution>
   <Folder Name="/src/">
-    <Project Path="src/Todo.Core/Todo.Core.csproj" />
-    <Project Path="src/Todo.Host/Todo.Host.csproj" />
-    <Project Path="src/Todo.Infrastructure/Todo.Infrastructure.csproj" />
+    <Project Path="src/NextCueX.Core/NextCueX.Core.csproj" />
+    <Project Path="src/NextCueX.Host/NextCueX.Host.csproj" />
+    <Project Path="src/NextCueX.Infrastructure/NextCueX.Infrastructure.csproj" />
   </Folder>
   <Folder Name="/tests/">
-    <Project Path="tests/Todo.Tests/Todo.Tests.csproj" />
+    <Project Path="tests/NextCueX.Tests/NextCueX.Tests.csproj" />
   </Folder>
 </Solution>
