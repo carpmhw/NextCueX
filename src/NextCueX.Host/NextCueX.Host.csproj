@@ -2,6 +2,9 @@
   <ItemGroup>
     <!-- 只供 dotnet ef 產生遷移，不會隨服務發佈。 -->
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" />
+    <!-- 只為避開 JwtBearer 間接帶入的 10.0.2 版漏洞（GHSA-jhxf-6qff-p2jg），上游更新後可移除。 -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.5.0" />
     <ProjectReference Include="../NextCueX.Infrastructure/NextCueX.Infrastructure.csproj" />
   </ItemGroup>

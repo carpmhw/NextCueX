@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
@@ -22,8 +23,8 @@ public sealed class TestClock : TimeProvider
     public override DateTimeOffset GetUtcNow() => Now.ToUniversalTime();
 }
 
-/// <summary>TokenFile 有值時改由檔案提供 token，Token 只供測試送出請求。</summary>
-public sealed record TestClient(string Name, string Token, string Access = "ReadWrite", string? TokenFile = null);
+/// <summary>TokenFile 有值時改由檔案提供 token，Token 只供測試送出請求。Audience 有值時改以 Cloudflare 登入驗證。</summary>
+public sealed record TestClient(string Name, string Token, string Access = "ReadWrite", string? TokenFile = null, string? Audience = null);
 
 /// <summary>以實體 SQLite 檔案執行完整服務。每個測試各用一個暫存目錄，不共用資料。</summary>
 public sealed class TestApp : IDisposable
@@ -37,6 +38,7 @@ public sealed class TestApp : IDisposable
 
     public TestClock Clock { get; } = new();
     public LogSink Logs { get; } = new();
+    public FakeCloudflare Cloudflare { get; } = new();
     public string DatabasePath => Path.Combine(_directory, "nextcuex.db");
     public HttpClient Http { get; private set; }
 
@@ -56,11 +58,15 @@ public sealed class TestApp : IDisposable
         var settings = clients.SelectMany((c, i) => new[]
         {
             KeyValuePair.Create($"NextCueX:Clients:{i}:Name", c.Name),
-            c.TokenFile is null
+            c.Audience is not null ? KeyValuePair.Create($"NextCueX:Clients:{i}:CloudflareAudience", c.Audience)
+                : c.TokenFile is null
                 ? KeyValuePair.Create($"NextCueX:Clients:{i}:Token", c.Token)
                 : KeyValuePair.Create($"NextCueX:Clients:{i}:TokenFile", c.TokenFile),
+            KeyValuePair.Create($"NextCueX:Clients:{i}:CloudflareEmail", c.Audience is null ? "" : FakeCloudflare.Email),
             KeyValuePair.Create($"NextCueX:Clients:{i}:Access", c.Access),
         });
+        if (clients.Any(c => c.Audience is not null))
+            settings = settings.Append(KeyValuePair.Create("NextCueX:CloudflareTeam", FakeCloudflare.Team));
         _factory = CreateFactory(settings);
         return As(ChatGpt);
     }
@@ -75,7 +81,8 @@ public sealed class TestApp : IDisposable
                 host.UseSetting(key, value);
             host.ConfigureLogging(logging => logging.ClearProviders().AddProvider(Logs).SetMinimumLevel(LogLevel.Trace)
                 .AddFilter<LogSink>(null, LogLevel.Trace));
-            host.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<TimeProvider>(Clock)));
+            host.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<TimeProvider>(Clock))
+                .Configure<JwtBearerOptions>(TokenAuthentication.CloudflareScheme, options => options.BackchannelHttpHandler = Cloudflare));
         });
 
     /// <summary>以指定設定啟動並回傳拒絕啟動的例外；啟動成功則測試失敗。</summary>
@@ -98,10 +105,20 @@ public sealed class TestApp : IDisposable
         return http;
     }
 
-    /// <summary>以官方客戶端函式庫建立一條新的 MCP 連線。</summary>
-    public Task<McpClient> Mcp(TestClient? client = null)
+    /// <summary>模擬經 Cloudflare 轉送的請求。原本的 Authorization 可能一併送達，因此預設附上無法辨識的內容。</summary>
+    public HttpClient ViaCloudflare(string assertion, string? token = "oauth:opaque")
     {
-        var http = As(client ?? ChatGpt);
+        var http = WithToken(token);
+        http.DefaultRequestHeaders.Add("Cf-Access-Jwt-Assertion", assertion);
+        return http;
+    }
+
+    /// <summary>以官方客戶端函式庫建立一條新的 MCP 連線。</summary>
+    public Task<McpClient> Mcp(TestClient? client = null) => Mcp(As(client ?? ChatGpt));
+
+    /// <summary>以已附上身分的 HTTP 連線建立 MCP 連線。</summary>
+    public static Task<McpClient> Mcp(HttpClient http)
+    {
         var options = new HttpClientTransportOptions { Endpoint = new(http.BaseAddress!, "/mcp"), TransportMode = HttpTransportMode.StreamableHttp };
         return McpClient.CreateAsync(new HttpClientTransport(options, http));
     }

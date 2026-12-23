@@ -1,6 +1,6 @@
 # NextCueX
 
-自架、單人使用的繁體中文 AI 待辦助理。AI 客戶端透過 MCP 操作待辦，REST 提供相同資料。服務只發布到本機 `127.0.0.1`，尚未支援遠端連線。
+自架、單人使用的繁體中文 AI 待辦助理。AI 客戶端透過 MCP 操作待辦，REST 提供相同資料。服務預設只發布到本機 `127.0.0.1`，可選擇經 Cloudflare Tunnel 讓 ChatGPT 等外部客戶端登入使用。
 
 ## 部署
 
@@ -37,6 +37,8 @@ docker compose -f deploy/compose.yaml start     # 再次啟動
 更換 token 時保留名稱，歷程仍會歸在同一客戶端。移除該組設定即可單獨撤銷。修改後執行 `docker compose -f deploy/compose.yaml up -d --wait` 生效。
 
 服務只接受允許清單內的 Host 與 Origin，其他請求一律回 403。預設允許本機名稱、不允許任何瀏覽器來源，可用 `NextCueX__AllowedHosts` 與 `NextCueX__AllowedOrigins` 覆寫，多個值以分號分隔。
+
+每個客戶端每分鐘最多 120 次請求，超過時回 429。
 
 ### 備份
 
@@ -165,6 +167,80 @@ claude mcp add --transport http nextcuex http://127.0.0.1:5180/mcp --header "Aut
 
 唯讀 token 看不到也無法呼叫寫入工具。系統不會主動通知，也不支援週期事項。
 
+## 遠端連線
+
+讓 ChatGPT 等無法連到本機的客戶端使用。Cloudflare Access 負責登入，服務再驗證 Cloudflare 簽發的憑證，並核對應用程式與信箱。需要 Cloudflare 上的網域與已運作的 Tunnel。
+
+**先以假資料完成下列設定與測試，通過後才指向正式服務。**
+
+### 1. 設定 Cloudflare Access
+
+先建立登入保護，再公開網址。在 Cloudflare 的 **Zero Trust → Access controls → Applications** 新增 **Self-hosted** 應用程式：
+
+1. 公開網域填入要使用的網址，例如 `todo.example.com`，路徑留空。
+2. 政策選 **Allow**，條件選 **Emails**，只填自己的信箱。
+3. 在進階設定開啟 **Managed OAuth**，允許的重新導向網址填 `https://chatgpt.com/connector/oauth/*`，關閉 localhost 與 loopback 選項。
+4. 只有 **Access token lifetime** 設為 15 分鐘。**Grant session duration** 設為 2 週，應用程式與政策的工作階段至少 24 小時，否則 ChatGPT 可能需要頻繁重新登入。
+5. 儲存後複製 **Application Audience (AUD) Tag**。
+
+登入憑證無法分辨客戶端，因此每個客戶端須使用各自的網址與應用程式。
+
+### 2. 以假資料啟動測試環境
+
+複製設定檔為 `deploy/.env.remote-test`，除了 token，另外修改：
+
+```text
+COMPOSE_PROJECT_NAME=nextcuex-test-remote
+NEXTCUEX_ENV_FILE=.env.remote-test
+NEXTCUEX_PORT=5181
+```
+
+並填寫檔案末端的遠端連線設定。通道與服務在同一台主機時，不需要 `NEXTCUEX_BIND`。
+
+```bash
+docker compose --env-file deploy/.env.remote-test -f deploy/compose.yaml up -d --build --wait
+```
+
+設定 `NEXTCUEX_BIND=0.0.0.0` 後，區域網路的裝置也能連到此埠，但仍須登入或 token。通道主機到服務之間是未加密的 HTTP，只適合可信任的區域網路。可另以防火牆限制只有通道主機能連到此埠；Docker 發布的埠不受 `ufw` 一般規則限制，須設定於 `DOCKER-USER` 鏈。
+
+### 3. 將 Tunnel 指向服務
+
+在既有 Tunnel 新增公開主機名稱，網域與步驟 1 相同，服務填 `http://<服務主機的區域網路 IP>:5181`。以不需驗證的健康檢查確認登入保護已生效：
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' https://todo.example.com/health    # 應為 401
+```
+
+若為 200，代表請求未經登入就到達服務，請先移除公開主機名稱，再檢查 Access 應用程式的網域。
+
+### 4. 連接 ChatGPT
+
+在 ChatGPT 網頁版的「外掛程式」新增自訂 MCP 伺服器，網址填 `https://todo.example.com/mcp`，驗證選 **OAuth**，再以步驟 1 的信箱登入。
+
+登入失敗時查看服務日誌。`Cloudflare 登入憑證未通過驗證` 後方為原因，例如 `SecurityTokenInvalidAudienceException` 代表 AUD 填錯，`SecurityTokenSignatureKeyNotFoundException` 代表團隊名稱填錯，或服務無法連到 Cloudflare 取得公鑰。沒有這類日誌而仍被拒絕時，檢查信箱與 `NextCueX__AllowedHosts`。
+
+### 5. 改用正式服務
+
+在 `deploy/.env` 填入相同的遠端連線設定，執行 `docker compose -f deploy/compose.yaml up -d --wait`，將 Tunnel 的服務位址改為 `5180` 埠，再刪除測試環境：
+
+```bash
+docker compose --env-file deploy/.env.remote-test -f deploy/compose.yaml down -v
+```
+
+### 其他客戶端使用 token（選用，未實測）
+
+能自訂標頭的客戶端可沿用具名 token，不必登入。在 Access 建立服務憑證，並於應用程式加上 **Service Auth** 政策，請求附上 `CF-Access-Client-Id`、`CF-Access-Client-Secret` 與原本的 `Authorization: Bearer`。
+
+### 撤銷與停用
+
+| 目的 | 做法 | 生效時間 |
+|---|---|---|
+| 撤銷單一客戶端 | 從 `deploy/.env` 移除該組設定，並重建容器 | 立即 |
+| 撤銷登入 | 在 Access 撤銷使用者的工作階段或移除政策 | 最長至存取權杖到期 |
+| 停用全部遠端連線 | 刪除 Tunnel 的公開主機名稱，並移除 `NEXTCUEX_BIND` 後重建容器 | 立即 |
+
+重建容器使用 `docker compose -f deploy/compose.yaml up -d --wait`。**`restart` 或 `stop` 後再 `start` 不會套用新設定，被撤銷的客戶端仍可存取。**
+
 ## API
 
 除了 `/health`，所有路徑都需要 `Authorization: Bearer <token>`。
@@ -237,5 +313,7 @@ dotnet ef migrations add <名稱> --project src/NextCueX.Infrastructure --startu
 dotnet build --configuration Release
 python3 evals/run.py --runs 5 --out evals/runs/<名稱>.jsonl
 ```
+
+ChatGPT 等只能手動操作的遠端客戶端改用 `evals/remote.py`，用法見檔案開頭說明。
 
 更換模型、工具說明或伺服器說明後須重跑。自動判定之外，仍要閱讀對話紀錄確認語意。
