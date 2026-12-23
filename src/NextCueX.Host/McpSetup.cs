@@ -71,7 +71,7 @@ public static class McpSetup
                         if (context.MatchedPrimitive is McpServerTool { ProtocolTool: var tool })
                         {
                             if (!IsAllowed(tool, context))
-                                return Error("FORBIDDEN", "此 token 只有讀取權限。");
+                                return Error("FORBIDDEN", "此客戶端只有讀取權限。");
                             CheckArguments(tool, methods[tool.Name], context.Params?.Arguments);
                         }
                         return await next(context, ct);

@@ -23,8 +23,10 @@ builder.Services.AddDbContext<NextCueXDbContext>((services, options) =>
 builder.Services.AddScoped<ITaskStore, SqliteTaskStore>();
 builder.Services.AddScoped<TaskService>();
 builder.Services.AddAuthentication(TokenAuthentication.SchemeName)
-    .AddScheme<AuthenticationSchemeOptions, TokenAuthentication>(TokenAuthentication.SchemeName, null);
+    .AddScheme<AuthenticationSchemeOptions, TokenAuthentication>(TokenAuthentication.SchemeName, null)
+    .AddCloudflareAccess();
 builder.Services.AddAuthorization();
+builder.Services.AddRateLimits();
 builder.Services.AddExceptionHandler<ErrorHandler>();
 builder.Services.AddTaskMcp();
 builder.Services.ConfigureHttpJsonOptions(options => TodoJson.Configure(options.SerializerOptions));
@@ -45,8 +47,9 @@ using (var scope = app.Services.CreateScope())
 app.UseExceptionHandler(_ => { });
 app.UseSourceCheck();
 app.UseAuthentication();
+app.UseRateLimiter(); // 須在驗證之後，才能依客戶端分別計算
 app.UseAuthorization();
-app.MapGet("/health", () => "OK");
+app.MapGet("/health", () => "OK").DisableRateLimiting();
 app.MapTasks();
 app.MapGet("/api/status", (BackupStore backups) =>
 {
