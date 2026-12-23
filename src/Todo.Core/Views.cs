@@ -24,10 +24,19 @@ public sealed record TaskView(
 /// <summary>單筆讀取的結果。附上伺服器日期，供 AI 核對自己的日期換算。</summary>
 public sealed record TaskResult(TaskView Task, DateOnly ServerToday, string ServerTodayWeekday);
 
-/// <summary>寫入結果，會原樣存入請求紀錄供重送時回傳。</summary>
-public sealed record WriteResult(TaskView Task, DateOnly ServerToday, string ServerTodayWeekday, IReadOnlyList<int> PossibleDuplicates);
+/// <summary>寫入結果，會原樣存入請求紀錄供重送時回傳。Warnings 為不影響寫入成功的提醒代碼。</summary>
+public sealed record WriteResult(TaskView Task, DateOnly ServerToday, string ServerTodayWeekday, IReadOnlyList<int> PossibleDuplicates, IReadOnlyList<string> Warnings);
 
 public sealed record TaskPage(IReadOnlyList<TaskView> Items, int Total, int Page, int PageSize, DateOnly ServerToday, string ServerTodayWeekday);
+
+public sealed record DateRange(DateOnly From, DateOnly To);
+
+/// <summary>
+/// 換算相對日期所需的基準，以及供下一次寫入使用的識別碼。
+/// 識別碼由伺服器產生，因為語言模型自行編造的 UUID 常常幾乎相同，撞號時會誤回舊結果。
+/// </summary>
+public sealed record TimeContext(
+    DateTimeOffset Now, string TimeZone, DateOnly Today, string Weekday, DateRange ThisWeek, DateRange NextWeek, string NewRequestId);
 
 public sealed record FieldChange(string? From, string? To);
 

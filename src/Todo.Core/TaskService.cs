@@ -106,6 +106,15 @@ public sealed class TaskService(ITaskStore store, TimeProvider clock)
         }, ct);
     }
 
+    // 提供換算日期的基準與新的請求識別碼。週一為一週起點，凌晨仍依日曆日計算。
+    public TimeContext GetContext()
+    {
+        var (now, today) = Now();
+        var monday = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
+        return new(TimeZoneInfo.ConvertTime(new DateTimeOffset(now), LocalTime.Default), LocalTime.Default.Id, today, LocalTime.Weekday(today),
+            new(monday, monday.AddDays(6)), new(monday.AddDays(7), monday.AddDays(13)), Guid.NewGuid().ToString());
+    }
+
     // 讀取單筆，並附上目前版本供後續修改使用。
     public async Task<TaskResult> GetAsync(int id, CancellationToken ct)
     {
@@ -210,7 +219,8 @@ public sealed class TaskService(ITaskStore store, TimeProvider clock)
         var after = Snapshot(task);
         var changes = after.Where(f => f.Value != before.GetValueOrDefault(f.Key))
             .ToDictionary(f => f.Key, f => new FieldChange(before.GetValueOrDefault(f.Key), f.Value));
-        var result = new WriteResult(TaskView.From(task, now), today, LocalTime.Weekday(today), duplicates);
+        var result = new WriteResult(TaskView.From(task, now), today, LocalTime.Weekday(today), duplicates,
+            task.IsOverdueAt(now) ? ["DUE_IN_PAST"] : []);
         await session.CommitAsync(
             new TaskEvent
             {

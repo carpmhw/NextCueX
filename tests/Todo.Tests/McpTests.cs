@@ -1,0 +1,331 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
+
+namespace Todo.Tests;
+
+public class McpTests
+{
+    static readonly string[] ReadTools = ["get_context", "get_summary", "get_task", "list_tasks"];
+    static readonly string[] WriteTools = ["create_task", "set_task_status", "update_task"];
+
+    /// <summary>呼叫工具並回傳 JSON 內容。預期失敗時須指定錯誤代碼。</summary>
+    static async Task<JsonNode> Call(McpClient mcp, string tool, object? arguments = null, string? error = null)
+    {
+        var values = JsonSerializer.SerializeToNode(arguments ?? new { })!.AsObject().ToDictionary(p => p.Key, p => (object?)p.Value);
+        var result = await mcp.CallToolAsync(tool, values);
+        var text = Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text;
+        Assert.True((result.IsError ?? false) == (error is not null), $"{tool}：{text}");
+        var json = JsonNode.Parse(text)!;
+        if (error is not null)
+            Assert.Equal(error, (string?)json["code"]);
+        return json;
+    }
+
+    /// <summary>不經客戶端函式庫直接送出工具呼叫，以便控制標頭。</summary>
+    static async Task<HttpResponseMessage> RawCreate(HttpClient http, string? origin = null, string? host = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/mcp")
+        {
+            Content = new StringContent("""
+                {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_task","arguments":{"title":"x","requestId":"r"}}}
+                """, Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Add("Accept", "application/json, text/event-stream");
+        if (origin is not null)
+            request.Headers.Add("Origin", origin);
+        if (host is not null)
+            request.Headers.Host = host;
+        return await http.SendAsync(request);
+    }
+
+    [Theory(DisplayName = "A18 不允許的 Origin 或 Host 回 403，資料不變")]
+    [InlineData("https://evil.example", null)]
+    [InlineData("null", null)]
+    [InlineData("http://localhost:3000", null)] // 本機網頁同樣須明確加入清單
+    [InlineData(null, "evil.example")]
+    [InlineData(null, "localhost.evil.example")]
+    public async Task A18(string? origin, string? host)
+    {
+        using var app = new TodoApp();
+        Assert.Equal(HttpStatusCode.Forbidden, (await RawCreate(app.Http, origin, host)).StatusCode);
+        Assert.Equal(0, app.Sql<int>("SELECT COUNT(*) FROM Tasks"));
+        // 同一請求去掉不合法的標頭即可寫入，確認前面是被來源檢查擋下
+        Assert.Equal(HttpStatusCode.OK, (await RawCreate(app.Http, host: "127.0.0.1:5180")).StatusCode);
+        Assert.Equal(1, app.Sql<int>("SELECT COUNT(*) FROM Tasks"));
+    }
+
+    [Fact]
+    public async Task 來源檢查同樣適用於_REST_且先於驗證()
+    {
+        using var app = new TodoApp();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/tasks");
+        request.Headers.Add("Origin", "https://evil.example");
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.WithToken(null).SendAsync(request)).StatusCode);
+    }
+
+    [Fact]
+    public async Task MCP_沿用相同的_token()
+    {
+        using var app = new TodoApp();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await RawCreate(app.WithToken(null))).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await RawCreate(app.WithToken("wrong"))).StatusCode);
+        await Call(await app.Mcp(TodoApp.Claude), "create_task", new { title = "繳費", requestId = "r" });
+        Assert.Equal("claude", (string?)(await app.Events(1))[0]!["client"]);
+    }
+
+    [Fact]
+    public async Task 唯讀客戶端看不到也無法呼叫寫入工具()
+    {
+        using var app = new TodoApp();
+        var id = await app.Add("繳費");
+        var viewer = await app.Mcp(TodoApp.Viewer);
+        Assert.Equal(ReadTools, (await viewer.ListToolsAsync()).Select(t => t.Name).Order());
+        Assert.Equal(id, (int)(await Call(viewer, "get_task", new { id }))["task"]!["id"]!);
+
+        foreach (var (tool, arguments) in new (string, object)[]
+        {
+            ("create_task", new { title = "x", requestId = "r" }),
+            ("update_task", new { id, expectedVersion = 1, requestId = "r", patch = new { notes = "x" } }),
+            ("set_task_status", new { id, expectedVersion = 1, requestId = "r", status = "Done" }),
+        })
+            await Call(viewer, tool, arguments, "FORBIDDEN");
+        Assert.Equal(1, app.Sql<int>("SELECT COUNT(*) FROM TaskEvents"));
+    }
+
+    [Fact]
+    public async Task 七個工具如實標註並附用途_範例與錯誤碼()
+    {
+        using var app = new TodoApp();
+        var tools = await (await app.Mcp()).ListToolsAsync();
+        Assert.Equal([.. ReadTools, .. WriteTools], tools.Select(t => t.Name).OrderBy(n => WriteTools.Contains(n)).ThenBy(n => n));
+        foreach (var tool in tools)
+        {
+            var write = WriteTools.Contains(tool.Name);
+            var hints = tool.ProtocolTool.Annotations!;
+            Assert.Equal(!write, hints.ReadOnlyHint);
+            Assert.False(hints.OpenWorldHint);
+            if (write)
+                Assert.Equal(tool.Name != "create_task", hints.DestructiveHint);
+            Assert.Contains("範例", tool.Description);
+            Assert.Contains("錯誤", tool.Description);
+
+            var schema = JsonNode.Parse(tool.JsonSchema.GetRawText())!;
+            Assert.False((bool)schema["additionalProperties"]!);
+            foreach (var (name, property) in schema["properties"]?.AsObject() ?? [])
+                Assert.False(string.IsNullOrWhiteSpace((string?)property!["description"]), $"{tool.Name}.{name} 缺少說明");
+        }
+
+        JsonNode Schema(string name) => JsonNode.Parse(tools.Single(t => t.Name == name).JsonSchema.GetRawText())!;
+        Assert.Equal(["requestId", "title"], Schema("create_task")["required"]!.AsArray().Select(r => (string)r!).Order());
+        Assert.Equal(["expectedVersion", "id", "requestId"], Schema("update_task")["required"]!.AsArray().Select(r => (string)r!).Order());
+        Assert.Equal(["expectedVersion", "id", "requestId", "status"], Schema("set_task_status")["required"]!.AsArray().Select(r => (string)r!).Order());
+        Assert.Contains("InProgress", Schema("set_task_status")["properties"]!["status"]!["enum"]!.AsArray().Select(e => (string)e!));
+        // 每個列舉欄位都要列出可用值，且不可暗示能傳 null
+        Assert.Equal(["Day", "Week"], Schema("get_summary")["properties"]!["range"]!["enum"]!.AsArray().Select(e => (string)e!));
+        Assert.Contains("Waiting", Schema("list_tasks")["properties"]!["statuses"]!["items"]!["enum"]!.AsArray().Select(e => (string)e!));
+        Assert.Contains("Someday", Schema("create_task")["properties"]!["status"]!["enum"]!.AsArray().Select(e => (string)e!));
+        Assert.Contains("High", Schema("update_task")["properties"]!["patch"]!["properties"]!["priority"]!["enum"]!.AsArray().Select(e => (string)e!));
+        Assert.All(tools, tool => Assert.DoesNotMatch("\"null\"|:\\s*null", tool.JsonSchema.GetRawText()));
+        var patch = Schema("update_task")["properties"]!["patch"]!;
+        Assert.False((bool)patch["additionalProperties"]!);
+        Assert.All(patch["properties"]!.AsObject(), p => Assert.False(string.IsNullOrWhiteSpace((string?)p.Value!["description"]), $"patch.{p.Key} 缺少說明"));
+        Assert.Contains("dueDate", patch["properties"]!.AsObject().Select(p => p.Key));
+        Assert.DoesNotContain("status", patch["properties"]!.AsObject().Select(p => p.Key));
+    }
+
+    [Fact]
+    public async Task 伺服器說明的前_512_字元已包含三項必守規則()
+    {
+        using var app = new TodoApp();
+        var instructions = (await app.Mcp()).ServerInstructions!;
+        var head = instructions[..512];
+        Assert.Contains("get_context", head);
+        Assert.Contains("多筆", head);
+        Assert.Contains("成功", head);
+        Assert.Contains("已記錄", head);
+        // 第一段須完整結束在界線內，不可在句中截斷
+        Assert.InRange(instructions.IndexOf("\n\n", StringComparison.Ordinal), 1, 512);
+    }
+
+    [Theory]
+    [InlineData("2026-12-22T09:00:00+08:00", "2026-12-22", "週二", "2026-12-21", "2026-12-27", "2026-12-28", "2027-01-03")]
+    [InlineData("2026-12-23T02:30:00+08:00", "2026-12-23", "週三", "2026-12-21", "2026-12-27", "2026-12-28", "2027-01-03")] // 凌晨仍依日曆日
+    [InlineData("2026-12-27T23:59:59+08:00", "2026-12-27", "週日", "2026-12-21", "2026-12-27", "2026-12-28", "2027-01-03")]
+    [InlineData("2026-12-28T00:00:00+08:00", "2026-12-28", "週一", "2026-12-28", "2027-01-03", "2027-01-04", "2027-01-10")]
+    public async Task get_context_回傳現在_時區_星期與兩週起訖(string now, string today, string weekday, string from, string to, string nextFrom, string nextTo)
+    {
+        using var app = new TodoApp();
+        app.Clock.Now = DateTimeOffset.Parse(now);
+        var context = await Call(await app.Mcp(TodoApp.Viewer), "get_context");
+        Assert.Equal([now, "Asia/Taipei", today, weekday], new[] { "now", "timeZone", "today", "weekday" }.Select(f => (string?)context[f]));
+        Assert.Equal([from, to], new[] { "from", "to" }.Select(f => (string?)context["thisWeek"]![f]));
+        Assert.Equal([nextFrom, nextTo], new[] { "from", "to" }.Select(f => (string?)context["nextWeek"]![f]));
+    }
+
+    [Fact]
+    public async Task get_context_每次提供不同的請求識別碼()
+    {
+        using var app = new TodoApp();
+        var mcp = await app.Mcp();
+        var ids = new HashSet<string>();
+        for (var i = 0; i < 5; i++)
+            Assert.True(Guid.TryParse((string?)(await Call(mcp, "get_context"))["newRequestId"], out var id) && ids.Add(id.ToString()));
+    }
+
+    [Theory]
+    [InlineData("create_task", """{"title":"x","requestId":"r","dueDate":"2026/12/26"}""", "dueDate")]
+    [InlineData("create_task", """{"title":"x","requestId":"r","status":"Unknown"}""", "status")]
+    [InlineData("set_task_status", """{"id":"abc","expectedVersion":1,"requestId":"r","status":"Done"}""", "id")]
+    [InlineData("update_task", """{"id":1,"expectedVersion":1,"requestId":"r","patch":{"dueDate":"2026/12/26"}}""", "$.dueDate")]
+    public async Task 參數錯誤會指出欄位(string tool, string arguments, string field)
+    {
+        using var app = new TodoApp();
+        var error = await Call(await app.Mcp(), tool, JsonNode.Parse(arguments), "VALIDATION_FAILED");
+        Assert.Contains(field, (string?)error["message"]);
+    }
+
+    [Theory]
+    [InlineData("no_such")]
+    [InlineData("Create_Task")]
+    public async Task 未知工具回協定錯誤而非伺服器錯誤(string tool)
+    {
+        using var app = new TodoApp();
+        var mcp = await app.Mcp();
+        var error = await Assert.ThrowsAsync<ModelContextProtocol.McpProtocolException>(async () => await mcp.CallToolAsync(tool));
+        Assert.Equal(ModelContextProtocol.McpErrorCode.InvalidParams, error.ErrorCode);
+        Assert.DoesNotContain(app.Logs.Lines, l => l.Contains("執行 MCP 工具時發生未預期的錯誤"));
+    }
+
+    [Fact(DisplayName = "A20 REST 與 MCP 讀取結果一致，且跨連線一致")]
+    public async Task A20()
+    {
+        using var app = new TodoApp();
+        var writer = await app.Mcp();
+        var created = await Call(writer, "create_task", new { title = "更新 NAS 憑證", requestId = "r1", status = "Todo", project = "NAS", dueDate = "2026-12-26" });
+        var id = (int)created["task"]!["id"]!;
+        await Call(writer, "update_task", new { id, expectedVersion = 1, requestId = "r2", patch = new { priority = "High" } });
+        await app.Add("等廠商", new { status = "Waiting", dueDate = "2026-12-21" });
+        await app.Add("繳費");
+
+        var reader = await app.Mcp(TodoApp.Claude);
+        async Task Same(string tool, object arguments, string url) =>
+            Assert.Equal((await app.Get(url)).ToJsonString(), (await Call(reader, tool, arguments)).ToJsonString());
+
+        await Same("get_task", new { id }, $"/api/tasks/{id}");
+        await Same("list_tasks", new { }, "/api/tasks");
+        await Same("list_tasks", new { keyword = "憑證", project = "NAS", statuses = new[] { "Todo", "Waiting" }, dueFrom = "2026-12-26", dueTo = "2026-12-26" }, "/api/tasks?project=NAS");
+        await Same("list_tasks", new { page = 2, pageSize = 2 }, "/api/tasks?page=2&pageSize=2");
+        await Same("get_summary", new { }, "/api/summary");
+        await Same("get_summary", new { date = "2026-12-23", range = "Week" }, "/api/summary?date=2026-12-23&range=week");
+
+        var withEvents = await Call(reader, "get_task", new { id, includeEvents = true });
+        Assert.Equal((await app.Events(id)).ToJsonString(), withEvents["events"]!.ToJsonString());
+        Assert.Null((await Call(reader, "get_task", new { id }))["events"]);
+    }
+
+    [Fact(DisplayName = "A19 新增過去的期限仍成功，並附 DUE_IN_PAST")]
+    public async Task A19()
+    {
+        using var app = new TodoApp();
+        var mcp = await app.Mcp();
+        var past = await Call(mcp, "create_task", new { title = "繳費", requestId = "r1", dueDate = "2026-12-21" });
+        Assert.Equal(["DUE_IN_PAST"], past["warnings"]!.AsArray().Select(w => (string)w!));
+        Assert.Equal("""{"id":1,"version":1,"status":"Inbox","dueDate":"2026-12-21","dueWeekday":"週一"}""",
+            new JsonObject(new[] { "id", "version", "status", "dueDate", "dueWeekday" }.Select(f => KeyValuePair.Create(f, past["task"]![f]?.DeepClone())))
+                .ToJsonString(new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+        Assert.Equal("2026-12-22", (string?)past["serverToday"]);
+        Assert.Equal(1, (int)(await app.Task(1))["version"]!);
+
+        Assert.Empty((await Call(mcp, "create_task", new { title = "今天", requestId = "r2", dueDate = "2026-12-22" }))["warnings"]!.AsArray());
+        Assert.Empty((await Call(mcp, "create_task", new { title = "此刻", requestId = "r3", dueAt = "2026-12-22T09:00:00+08:00" }))["warnings"]!.AsArray());
+        Assert.Equal(["DUE_IN_PAST"], (await Call(mcp, "update_task", new { id = 2, expectedVersion = 1, requestId = "r4", patch = new { dueAt = "2026-12-22T08:59:59+08:00" } }))["warnings"]!.AsArray().Select(w => (string)w!));
+        Assert.Empty((await Call(mcp, "set_task_status", new { id = 1, expectedVersion = 1, requestId = "r5", status = "Done" }))["warnings"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task 寫入工具沿用版本_重送_清除與狀態規則()
+    {
+        using var app = new TodoApp();
+        var mcp = await app.Mcp();
+        var created = await Call(mcp, "create_task", new
+        {
+            title = "確認 Linode 費用", requestId = "r1", notes = "備註", project = "主機", status = "Todo", priority = "High",
+            dateHint = "下個月", remindHint = "明早八點", reviewDate = "2027-01-01", timeZone = "Asia/Taipei",
+            dateHintRecordedOn = "2026-12-20",
+        });
+        var again = await Call(await app.Mcp(), "create_task", new
+        {
+            title = "確認 Linode 費用", requestId = "r1", notes = "備註", project = "主機", status = "Todo", priority = "High",
+            dateHint = "下個月", remindHint = "明早八點", reviewDate = "2027-01-01", timeZone = "Asia/Taipei",
+            dateHintRecordedOn = "2026-12-20",
+        });
+        Assert.Equal(created.ToJsonString(), again.ToJsonString());
+        var task = created["task"]!;
+        Assert.Equal(["備註", "主機", "Todo", "High", "下個月", "2026-12-20", "明早八點", "2026-12-22", "2027-01-01"],
+            new[] { "notes", "project", "status", "priority", "dateHint", "dateHintRecordedOn", "remindHint", "remindHintRecordedOn", "reviewDate" }.Select(f => (string?)task[f]));
+
+        await Call(mcp, "create_task", new { title = "別的", requestId = "r1" }, "REQUEST_ID_REUSED");
+        await Call(mcp, "update_task", new { id = 1, expectedVersion = 9, requestId = "r2", patch = new { notes = "x" } }, "VERSION_CONFLICT");
+        await Call(mcp, "update_task", new { id = 1, expectedVersion = 1, requestId = "r3", patch = new { dueDate = (string?)null } }, "VALIDATION_FAILED");
+        var updated = await Call(mcp, "update_task", new { id = 1, expectedVersion = 1, requestId = "r4", clearFields = new[] { "dateHint", "reviewDate" } });
+        Assert.Null(updated["task"]!["reviewDate"]);
+        await Call(mcp, "set_task_status", new { id = 1, expectedVersion = 2, requestId = "r5", status = "Someday" });
+        await Call(mcp, "update_task", new { id = 1, expectedVersion = 3, requestId = "r6", patch = new { dueDate = "2026-12-26" } }, "SOMEDAY_DUE_CONFLICT");
+        await Call(mcp, "get_task", new { id = 99 }, "TASK_NOT_FOUND");
+        var duplicate = await Call(mcp, "create_task", new { title = "確認 Linode 費用", requestId = "r7" });
+        Assert.Equal([1], duplicate["possibleDuplicates"]!.AsArray().Select(i => (int)i!));
+        Assert.Equal(3, (int)(await app.Task(1))["version"]!);
+    }
+
+    [Theory]
+    [InlineData("create_task", """{"title":"x","requestId":"r","due":"2026-12-26"}""")]        // 拼錯欄位不可默默遺失
+    [InlineData("create_task", """{"title":"x","requestId":"r","dueDate":"2026-02-30"}""")]
+    [InlineData("create_task", """{"title":"x","requestId":"r","status":"Someday,Done"}""")]
+    [InlineData("create_task", """{"title":"x"}""")]
+    [InlineData("create_task", """{"title":"x","requestId":7}""")]
+    [InlineData("set_task_status", """{"id":1,"requestId":"r","status":"Done"}""")]
+    [InlineData("set_task_status", """{"id":1,"expectedVersion":"abc","requestId":"r","status":"Done"}""")]
+    [InlineData("update_task", """{"id":1,"expectedVersion":1,"requestId":"r","patch":{"status":"Done"}}""")]
+    [InlineData("update_task", """{"id":1,"expectedVersion":1,"requestId":"r","patch":"x"}""")]
+    [InlineData("list_tasks", """{"statuses":["Unknown"]}""")]
+    [InlineData("list_tasks", """{"q":"憑證"}""")]
+    [InlineData("get_summary", """{"range":"Month"}""")]
+    public async Task 無效參數回_VALIDATION_FAILED_且不寫入(string tool, string arguments)
+    {
+        using var app = new TodoApp();
+        await app.Add("繳費");
+        await Call(await app.Mcp(), tool, JsonNode.Parse(arguments), "VALIDATION_FAILED");
+        Assert.Equal(1, app.Sql<int>("SELECT COUNT(*) FROM TaskEvents"));
+    }
+
+    [Fact]
+    public async Task 未預期的錯誤不回傳細節()
+    {
+        using var app = new TodoApp();
+        var mcp = await app.Mcp();
+        app.Execute("CREATE TRIGGER fail BEFORE INSERT ON TaskEvents BEGIN SELECT RAISE(ABORT, 'secret-detail'); END");
+        var error = await Call(mcp, "create_task", new { title = "x", requestId = "r" }, "INTERNAL_ERROR");
+        Assert.DoesNotContain("secret-detail", error.ToJsonString());
+        Assert.Contains("secret-detail", app.Logs.Text);
+        Assert.Equal(0, app.Sql<int>("SELECT COUNT(*) FROM Tasks"));
+    }
+
+    [Fact]
+    public async Task MCP_日誌不含_token_與待辦內容()
+    {
+        using var app = new TodoApp();
+        var mcp = await app.Mcp();
+        await Call(mcp, "create_task", new { title = "機密標題", requestId = "r" });
+        await Call(mcp, "create_task", new { title = "機密標題", requestId = "r2", due = "機密" }, "VALIDATION_FAILED");
+        await Call(mcp, "create_task", new { title = "機密標題", requestId = "r3", status = "機密" }, "VALIDATION_FAILED");
+        await Call(mcp, "list_tasks", new { keyword = "機密" });
+        // 除錯等級會記錄完整訊息，正式設定不啟用，因此只檢查 Information 以上
+        var lines = app.Logs.Lines.Where(l => !l.StartsWith("Trace ") && !l.StartsWith("Debug ")).ToArray();
+        Assert.NotEmpty(lines);
+        Assert.DoesNotContain(lines, l => l.Contains("機密") || l.Contains("token-"));
+    }
+}

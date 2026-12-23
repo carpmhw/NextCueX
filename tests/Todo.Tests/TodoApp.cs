@@ -8,6 +8,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using ModelContextProtocol.Client;
 
 namespace Todo.Tests;
 
@@ -95,6 +96,14 @@ public sealed class TodoApp : IDisposable
         return http;
     }
 
+    /// <summary>以官方客戶端函式庫建立一條新的 MCP 連線。</summary>
+    public Task<McpClient> Mcp(TestClient? client = null)
+    {
+        var http = As(client ?? ChatGpt);
+        var options = new HttpClientTransportOptions { Endpoint = new(http.BaseAddress!, "/mcp"), TransportMode = HttpTransportMode.StreamableHttp };
+        return McpClient.CreateAsync(new HttpClientTransport(options, http));
+    }
+
     /// <summary>送出請求並核對狀態碼，回傳 JSON 內容。</summary>
     public async Task<JsonNode> Send(HttpMethod method, string url, object? body = null,
         HttpStatusCode expect = HttpStatusCode.OK, HttpClient? http = null)
@@ -159,6 +168,9 @@ public sealed class TodoApp : IDisposable
         return (T)Convert.ChangeType(command.ExecuteScalar() ?? "", typeof(T));
     }
 
+    /// <summary>以獨立連線執行 SQL，模擬服務以外的資料庫狀態。</summary>
+    public void Execute(string sql) => Sql<string>(sql);
+
     /// <summary>產生不重複的請求識別碼。</summary>
     public static string NewId() => Guid.NewGuid().ToString();
 
@@ -176,6 +188,7 @@ public sealed class LogSink : ILoggerProvider, ILogger
 {
     readonly System.Collections.Concurrent.ConcurrentQueue<string> _lines = new();
 
+    public IEnumerable<string> Lines => _lines;
     public string Text => string.Join('\n', _lines);
 
     public ILogger CreateLogger(string categoryName) => this;

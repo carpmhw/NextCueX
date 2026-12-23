@@ -21,6 +21,7 @@ builder.Services.AddAuthentication(TokenAuthentication.SchemeName)
     .AddScheme<AuthenticationSchemeOptions, TokenAuthentication>(TokenAuthentication.SchemeName, null);
 builder.Services.AddAuthorization();
 builder.Services.AddExceptionHandler<ErrorHandler>();
+builder.Services.AddTaskMcp();
 builder.Services.ConfigureHttpJsonOptions(options => TodoJson.Configure(options.SerializerOptions));
 // 開發環境預設即會拋出，其他環境須明確開啟，才能由 ErrorHandler 統一回應格式。
 builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = true);
@@ -31,8 +32,10 @@ using (var scope = app.Services.CreateScope())
     scope.ServiceProvider.GetRequiredService<TodoDbContext>().Database.Migrate();
 
 app.UseExceptionHandler(_ => { });
+app.UseSourceCheck();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapGet("/health", () => "OK");
 app.MapTasks();
+app.MapMcp("/mcp").RequireAuthorization();
 app.Run();

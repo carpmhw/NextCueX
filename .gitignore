@@ -48,3 +48,6 @@ appsettings.Local.json
 openspec
 docs
 .agents/
+
+# 對話評測的逐字紀錄，只保存在本機；成績摘要仍納入版控
+evals/runs/

@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Json;
-using Microsoft.Data.Sqlite;
 
 namespace Todo.Tests;
 
@@ -120,7 +119,7 @@ public class IdempotencyTests
         using var app = new TodoApp();
         var id = await app.Add("繳費");
         // 以資料庫觸發器製造真實的寫入失敗，不在服務內留測試用的掛點。
-        Execute(app, $"CREATE TRIGGER fail BEFORE INSERT ON {failingTable} BEGIN SELECT RAISE(ABORT, 'fault'); END");
+        app.Execute($"CREATE TRIGGER fail BEFORE INSERT ON {failingTable} BEGIN SELECT RAISE(ABORT, 'fault'); END");
         await app.Create("新事項", requestId: "r1", expect: HttpStatusCode.InternalServerError);
         await app.Patch(id, 1, new { notes = "x" }, requestId: "r2", expect: HttpStatusCode.InternalServerError);
         Assert.Equal(1, app.Sql<int>("SELECT COUNT(*) FROM Tasks"));
@@ -128,7 +127,7 @@ public class IdempotencyTests
         Assert.Equal(1, app.Sql<int>("SELECT COUNT(*) FROM RequestRecords"));
         Assert.Equal(1, (int)(await app.Task(id))["version"]!);
 
-        Execute(app, "DROP TRIGGER fail");
+        app.Execute("DROP TRIGGER fail");
         await app.Create("新事項", requestId: "r1");
     }
 
@@ -144,15 +143,5 @@ public class IdempotencyTests
         using var response = await app.Http.PostAsync("/api/tasks", new StringContent(json, System.Text.Encoding.UTF8, "application/json"));
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Contains("VALIDATION_FAILED", await response.Content.ReadAsStringAsync());
-    }
-
-    /// <summary>以獨立連線執行 SQL，模擬服務以外的資料庫狀態。</summary>
-    static void Execute(TodoApp app, string sql)
-    {
-        using var connection = new SqliteConnection($"Data Source={app.DatabasePath};Pooling=False");
-        connection.Open();
-        using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        command.ExecuteNonQuery();
     }
 }

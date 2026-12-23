@@ -1,6 +1,6 @@
 # NextCueX
 
-自架、單人使用的繁體中文 AI 待辦助理。目前完成待辦資料核心與受保護的 REST，尚未提供 MCP、遠端連線或正式部署，請只在本機以假資料使用。
+自架、單人使用的繁體中文 AI 待辦助理。AI 客戶端透過 MCP 操作待辦，REST 提供相同資料。尚未支援遠端連線與正式部署，請只在本機以假資料使用。
 
 ## 需求
 
@@ -30,6 +30,28 @@ dotnet run --project src/Todo.Host --configuration Release --no-build
 
 更換 token 時保留名稱並重啟，歷程仍會歸在同一客戶端。移除該筆設定並重啟即可單獨撤銷。
 
+服務只接受允許清單內的 Host 與 Origin，其他請求一律回 403。預設允許本機名稱、不允許任何瀏覽器來源，可用 `Todo__AllowedHosts` 與 `Todo__AllowedOrigins` 覆寫，多個值以分號分隔。
+
+## 連接 AI 客戶端
+
+MCP 端點為 `http://127.0.0.1:5180/mcp`（Streamable HTTP），使用與 REST 相同的 token。以 Claude Code 為例：
+
+```bash
+claude mcp add --transport http nextcuex http://127.0.0.1:5180/mcp --header "Authorization: Bearer $Todo__Clients__0__Token"
+```
+
+| 工具 | 類型 | 用途 |
+|---|---|---|
+| `get_context` | 讀取 | 現在時間、星期、本週與下週起訖日 |
+| `list_tasks` | 讀取 | 搜尋與篩選 |
+| `get_task` | 讀取 | 單筆最新內容，可附歷程 |
+| `get_summary` | 讀取 | 日或週摘要 |
+| `create_task` | 寫入 | 新增 |
+| `update_task` | 寫入 | 局部修改 |
+| `set_task_status` | 寫入 | 完成、取消、重開 |
+
+唯讀 token 看不到也無法呼叫寫入工具。系統不會主動通知，也不支援週期事項。
+
 ## API
 
 除了 `/health`，所有路徑都需要 `Authorization: Bearer <token>`。
@@ -58,6 +80,7 @@ api 'http://127.0.0.1:5180/api/summary?range=week'
 - `dueDate` 是日期，`dueAt` 是含時差的精確時間，兩者擇一。清除欄位使用 `clearFields`，不可傳 `null`。
 - `dateHint` 與 `remindHint` 保留「下個月」等原話，並各自以 `dateHintRecordedOn`、`remindHintRecordedOn` 記錄說話當天的日期，未提供時由服務填入。
 - 值為空的欄位不會出現在回應中。
+- 寫入回應的 `warnings` 含 `DUE_IN_PAST` 時，表示已寫入但期限早於現在。
 - 錯誤格式為 `{"code":"…","message":"…"}`。
 
 ## 新增資料庫遷移
@@ -66,3 +89,14 @@ api 'http://127.0.0.1:5180/api/summary?range=week'
 dotnet tool restore
 dotnet ef migrations add <名稱> --project src/Todo.Infrastructure --startup-project src/Todo.Host
 ```
+
+## 對話評測
+
+以 Claude Code 對假資料執行 B01–B14 與補充案例，每段對話各用獨立的服務與資料庫。會使用你的 Claude 帳號額度。
+
+```bash
+dotnet build --configuration Release
+python3 evals/run.py --runs 5 --out evals/runs/<名稱>.jsonl
+```
+
+更換模型、工具說明或伺服器說明後須重跑。自動判定之外，仍要閱讀對話紀錄確認語意。

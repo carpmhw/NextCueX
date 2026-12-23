@@ -14,6 +14,7 @@ public static class TodoJson
     {
         var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
         Configure(options);
+        options.MakeReadOnly(populateMissingResolver: true); // MCP SDK 不接受缺少型別解析器的設定
         return options;
     }
 
@@ -28,6 +29,7 @@ public static class TodoJson
         options.Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
         options.Converters.Add(new EnumNameConverter<TodoStatus>());
         options.Converters.Add(new EnumNameConverter<TodoPriority>());
+        options.Converters.Add(new EnumNameConverter<SummaryRange>());
     }
 
     // 將 JSON 錯誤轉成只含欄位路徑的訊息。原始訊息可能帶入內容或型別名稱，不直接回傳。
