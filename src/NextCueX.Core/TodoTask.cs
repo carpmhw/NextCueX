@@ -28,7 +28,7 @@ public sealed class TodoTask
     public string? RemindHint { get; set; }
     public DateOnly? RemindHintRecordedOn { get; set; }
     public DateOnly? ReviewDate { get; set; }
-    public string? SourceId { get; private set; }
+    public string? SourceId { get; init; }
     public DateTime CreatedAtUtc { get; init; }
     public DateTime UpdatedAtUtc { get; private set; }
     public DateTime? CompletedAtUtc { get; private set; }

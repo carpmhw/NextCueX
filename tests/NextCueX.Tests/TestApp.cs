@@ -9,6 +9,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Client;
+using NextCueX.Host;
+using NextCueX.Infrastructure;
 
 namespace NextCueX.Tests;
 
@@ -156,6 +158,31 @@ public sealed class TestApp : IDisposable
         return [.. summary["groups"]!.AsArray()
             .Where(g => g!["count"]!.GetValue<int>() > 0)
             .Select(g => $"{g!["group"]}:{string.Join(',', g["items"]!.AsArray().Select(i => i!["id"]))}")];
+    }
+
+    /// <summary>備份、匯入等主機工具使用的路徑，與服務相同。</summary>
+    public StoragePaths Paths => new(DatabasePath, Path.Combine(_directory, "backups"));
+
+    /// <summary>持有一條連線，代表服務正在使用資料庫。平行測試會清空共用的連線池，因此不能依賴服務本身的連線。</summary>
+    public SqliteConnection Hold()
+    {
+        var connection = new SqliteConnection($"Data Source={DatabasePath};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM Tasks";
+        command.ExecuteScalar();
+        return connection;
+    }
+
+    /// <summary>停止服務，模擬維護時段。</summary>
+    public void Stop() => _factory!.Dispose();
+
+    /// <summary>執行主機管理命令，回傳結束碼與畫面輸出。</summary>
+    public (int Code, string Output) Admin(string[] args, string input = "", StoragePaths? paths = null)
+    {
+        using var stdin = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(input));
+        var output = new StringWriter();
+        return (AdminCommands.Run(args, paths ?? Paths, Clock, stdin, output), output.ToString());
     }
 
     /// <summary>直接查詢資料庫檔案，用來核對服務沒有回報的儲存內容。</summary>

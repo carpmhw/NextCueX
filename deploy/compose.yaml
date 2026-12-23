@@ -1,0 +1,43 @@
+name: nextcuex
+
+services:
+  app:
+    build:
+      context: ..
+      args:
+        VERSION: ${NEXTCUEX_VERSION:?請在 deploy/.env 設定版本}
+    image: nextcuex:${NEXTCUEX_VERSION}
+    # 映像只在本機建置，不從外部登錄下載同名映像。
+    pull_policy: never
+    env_file: ${NEXTCUEX_ENV_FILE:-.env}
+    ports:
+      - "127.0.0.1:${NEXTCUEX_PORT:-5180}:5180"
+    volumes:
+      - data:/data
+      - backups:/backups
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-Y", "off", "-q", "-T", "3", "-O", "/dev/null", "http://127.0.0.1:5180/health"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      # 啟動期間密集探測，讓 up --wait 不必等滿一個週期。
+      start_period: 30s
+      start_interval: 2s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+# 不可指定固定名稱或 external，否則測試與正式環境會共用資料。
+volumes:
+  data:
+  backups:

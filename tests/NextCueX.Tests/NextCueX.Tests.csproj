@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>false</IsPackable>
+    <!-- 檔案權限只能在 Linux 驗證，與正式部署的容器相同。 -->
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.16" />
@@ -8,6 +10,10 @@
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" PrivateAssets="all" />
     <ProjectReference Include="../../src/NextCueX.Host/NextCueX.Host.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 匯入須能處理 P0 實際試用的樣本，因此直接引用，不另外複製。 -->
+    <Content Include="../../trials/p0-markdown/samples/*.md" LinkBase="samples" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />

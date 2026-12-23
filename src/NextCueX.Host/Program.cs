@@ -6,12 +6,17 @@ using NextCueX.Host;
 using NextCueX.Infrastructure;
 
 var builder = WebApplication.CreateBuilder(args);
+if (AdminCommands.IsCommand(args))
+    return AdminCommands.Run(args, ReadPaths(builder.Configuration), TimeProvider.System, Console.OpenStandardInput(), Console.Out);
+
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton(services => ReadPaths(services.GetRequiredService<IConfiguration>()));
+builder.Services.AddSingleton<BackupStore>();
+builder.Services.AddHostedService<BackupSchedule>();
 builder.Services.AddSingleton<ClientRegistry>();
 builder.Services.AddDbContext<NextCueXDbContext>((services, options) =>
 {
-    var path = Path.GetFullPath(services.GetRequiredService<IConfiguration>()["NextCueX:DatabasePath"]
-        ?? throw new InvalidOperationException("未設定 NextCueX:DatabasePath，拒絕啟動。"));
+    var path = services.GetRequiredService<StoragePaths>().Database;
     Directory.CreateDirectory(Path.GetDirectoryName(path)!);
     options.UseSqlite(new SqliteConnectionStringBuilder { DataSource = path }.ToString());
 });
@@ -29,7 +34,13 @@ builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadReq
 var app = builder.Build();
 app.Services.GetRequiredService<ClientRegistry>(); // 設定有誤時，在建立資料庫與開始監聽前就停止
 using (var scope = app.Services.CreateScope())
-    scope.ServiceProvider.GetRequiredService<NextCueXDbContext>().Database.Migrate();
+{
+    var db = scope.ServiceProvider.GetRequiredService<NextCueXDbContext>();
+    Database.RejectNewer(db);
+    db.Database.Migrate();
+    // EF 只在建立資料庫時啟用 WAL，還原與清除後須重新設定，讀取才不會被寫入擋住。
+    db.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL");
+}
 
 app.UseExceptionHandler(_ => { });
 app.UseSourceCheck();
@@ -37,5 +48,23 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.MapGet("/health", () => "OK");
 app.MapTasks();
+app.MapGet("/api/status", (BackupStore backups) =>
+{
+    var (backup, copied) = backups.LastSuccess();
+    return new ServiceStatus(typeof(Program).Assembly.GetName().Version!.ToString(3), backup, copied, backups.Warnings());
+}).RequireAuthorization();
 app.MapMcp("/mcp").RequireAuthorization();
 app.Run();
+return 0;
+
+// 讀取資料庫與備份的位置。備份預設放在資料庫旁，部署時另外指定到獨立的資料卷。
+static StoragePaths ReadPaths(IConfiguration configuration)
+{
+    var database = Path.GetFullPath(configuration["NextCueX:DatabasePath"]
+        ?? throw new InvalidOperationException("未設定 NextCueX:DatabasePath，拒絕啟動。"));
+    return new(database, configuration["NextCueX:BackupPath"] is { Length: > 0 } backups
+        ? Path.GetFullPath(backups) : Path.Combine(Path.GetDirectoryName(database)!, "backups"));
+}
+
+/// <summary>服務狀態。Warnings 為需要處理的代碼，不含待辦內容。</summary>
+sealed record ServiceStatus(string Version, DateTime? LastBackupAtUtc, DateTime? LastCopiedAtUtc, IReadOnlyList<string> Warnings);

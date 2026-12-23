@@ -3,6 +3,9 @@ namespace NextCueX.Core;
 /// <summary>一次成功異動的歷程。Client 為造成異動的客戶端名稱，不含任何 token 資訊。</summary>
 public sealed class TaskEvent
 {
+    /// <summary>保留給匯入等非 token 操作的名稱，客戶端不可冒用。</summary>
+    public const string SystemClient = "system";
+
     public int Id { get; init; }
     public required int TaskId { get; init; }
     public required string Type { get; init; }

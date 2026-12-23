@@ -277,7 +277,7 @@ public sealed class TaskService(ITaskStore store, TimeProvider clock)
     }
 
     // 驗證標題。以可見字元計算，一個表情符號算一字。
-    static string CheckTitle(string? title)
+    public static string CheckTitle(string? title)
     {
         var text = title?.Trim() ?? "";
         return new StringInfo(text).LengthInTextElements is >= 1 and <= 200
@@ -293,7 +293,7 @@ public sealed class TaskService(ITaskStore store, TimeProvider clock)
         text is null ? null : Blank(text) ?? throw TodoException.Invalid($"{field} 不可為空白，要清除請使用 clearFields。");
 
     // 歷程要比對的欄位。版本與更新時間已在事件本身，不重複記錄。
-    static Dictionary<string, string?> Snapshot(TodoTask task) => new()
+    public static Dictionary<string, string?> Snapshot(TodoTask task) => new()
     {
         ["title"] = task.Title,
         ["notes"] = task.Notes,

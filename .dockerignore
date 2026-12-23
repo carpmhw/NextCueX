@@ -1,0 +1,9 @@
+# 只放行建置需要的檔案，避免資料、憑證與文件進入映像。
+*
+!global.json
+!Directory.Build.props
+!src
+**/bin
+**/obj
+**/data
+**/appsettings.Local.json

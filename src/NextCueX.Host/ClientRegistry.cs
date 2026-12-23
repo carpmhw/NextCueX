@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using NextCueX.Core;
 
 namespace NextCueX.Host;
 
@@ -9,9 +10,6 @@ public sealed record ApiClient(string Name, bool CanWrite, byte[] TokenHash);
 /// <summary>由設定載入的客戶端名單。設定有誤時拒絕啟動，不以較寬鬆的方式執行。</summary>
 public sealed class ClientRegistry
 {
-    /// <summary>保留給匯入等非 token 操作，客戶端不可冒用。</summary>
-    const string SystemName = "system";
-
     readonly List<ApiClient> _clients = [];
 
     // 讀取並驗證 NextCueX:Clients。錯誤訊息只提設定位置，不可帶入 token。
@@ -22,8 +20,8 @@ public sealed class ClientRegistry
             var name = section["Name"]?.Trim();
             if (string.IsNullOrEmpty(name))
                 throw Invalid(section, "缺少 Name");
-            if (name.Equals(SystemName, StringComparison.OrdinalIgnoreCase))
-                throw Invalid(section, $"Name 不可使用保留名稱 {SystemName}");
+            if (name.Equals(TaskEvent.SystemClient, StringComparison.OrdinalIgnoreCase))
+                throw Invalid(section, $"Name 不可使用保留名稱 {TaskEvent.SystemClient}");
             if (_clients.Any(c => c.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
                 throw Invalid(section, "Name 重複");
 
