@@ -1,0 +1,50 @@
+# .NET 建置與測試輸出（packages.lock.json 須納入版控，供 --locked-mode 還原）
+[Bb]in/
+[Oo]bj/
+TestResults/
+*.binlog
+coverage*.xml
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# 編輯器與作業系統
+.vs/
+.idea/
+*.user
+*.suo
+.DS_Store
+Thumbs.db
+
+# 正式資料：資料庫、備份與個人待辦
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+/data/
+/backups/
+/TODO.md
+
+# 憑證與本機設定
+.env
+.env.*
+!.env.example
+secrets/
+*.pem
+*.key
+*.pfx
+appsettings.Local.json
+
+# 紀錄與暫存原型
+*.log
+/artifacts/
+
+# OpenCode agent workspace (local tooling, do not commit)
+.opencode/
+.superpowers/
+openspec
+docs
+.agents/
