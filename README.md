@@ -48,7 +48,11 @@ docker compose -f deploy/compose.yaml exec app ls -l /backups      # 列出備�
 docker compose -f deploy/compose.yaml cp app:/backups/<檔名> .     # 取出備份
 ```
 
-備份與資料在同一台主機，因此須另外送一份到其他裝置。目的地可以是 SSH 位置，或已掛載的網路磁碟（NFS、SMB、SSHFS）內的既有目錄：
+**備份與資料在同一台主機，硬碟故障時會一起遺失，系統不會提醒這項風險。**
+
+### 異機備份（選用）
+
+要避免上述情況，可另外送一份到其他裝置。目的地可以是 SSH 位置，或已掛載的網路磁碟（NFS、SMB、SSHFS）內的既有目錄：
 
 ```bash
 scripts/copy-backups.sh 使用者@主機:目錄/
@@ -60,14 +64,18 @@ scripts/copy-backups.sh 使用者@主機:目錄/
 30 3 * * * <儲存庫絕對路徑>/scripts/copy-backups.sh 使用者@主機:目錄/ 2>&1 | logger -t nextcuex-backup
 ```
 
+首次送達後，服務就會開始監控是否中斷。停用時移除排程，並執行 `docker compose -f deploy/compose.yaml exec app rm /backups/.copied`。
+
 此腳本不刪除目的地的檔案，舊副本請自行清理。備份內容未加密，請限制目的地的存取權限。
+
+### 備份警告
 
 `/api/status` 的 `warnings` 與服務日誌會在下列情況警告：
 
 | 代碼 | 意義 |
 |---|---|
 | `BACKUP_STALE` | 最近 48 小時沒有成功的備份 |
-| `BACKUP_COPY_STALE` | 最近 48 小時沒有備份送達另一台裝置，或從未送達 |
+| `BACKUP_COPY_STALE` | 曾啟用異機備份，但最近 48 小時沒有送達 |
 
 ### 還原演練
 

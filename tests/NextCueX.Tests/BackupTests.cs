@@ -138,6 +138,9 @@ public class BackupTests
         using var app = new TestApp();
         var store = new BackupStore(app.Paths, app.Clock);
         await WaitFor(() => store.List().Count == 1);
+        app.Clock.Now = app.Clock.Now.AddHours(49);
+        Assert.Equal(["BACKUP_STALE"], store.Warnings()); // 從未送出異機副本代表未啟用，不警告
+        app.Clock.Now = app.Clock.Now.AddHours(-49);
         File.WriteAllText(Path.Combine(app.Paths.Backups, BackupStore.CopyMarker), "");
         File.SetLastWriteTimeUtc(Path.Combine(app.Paths.Backups, BackupStore.CopyMarker), app.Clock.Now.UtcDateTime);
 

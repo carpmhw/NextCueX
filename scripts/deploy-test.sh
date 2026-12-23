@@ -84,13 +84,15 @@ for _ in $(seq 30); do api /api/status | jq -e .lastBackupAtUtc >/dev/null && br
 same "排程已自動備份" 1 "$(in_volume 'ls /backups/*-daily.db | wc -l' | tr -d ' ')"
 name=$(scripts/admin.sh backup | sed -n 's/^備份完成：//p')
 same "備份檔權限" "600 700" "$(in_volume "stat -c %a /backups/$name /backups | xargs")"
-same "尚未送達異機時警告" BACKUP_COPY_STALE "$(api /api/status | jq -r '.warnings | join(",")')"
+same "未啟用異機備份時不警告" "" "$(api /api/status | jq -r '.warnings | join(",")')"
 refuses "本機目錄不算異機" "不在網路磁碟上" scripts/copy-backups.sh "$PWD"
 refuses "目的地不存在時不會建立" "不存在" scripts/copy-backups.sh "$work/not-mounted/backup"
 [ ! -e "$work/not-mounted" ] || fail "不應建立目的地目錄"
-same "失敗時不解除警告" BACKUP_COPY_STALE "$(api /api/status | jq -r '.warnings | join(",")')"
+same "失敗時不視為已送達" null "$(api /api/status | jq -r .lastCopiedAtUtc)"
+compose exec -T app touch -d '2020-01-01 00:00' /backups/.copied
+same "曾送達但已中斷時警告" BACKUP_COPY_STALE "$(api /api/status | jq -r '.warnings | join(",")')"
 scripts/copy-backups.sh "offsite:$offsite/"
-same "送達後警告解除" "" "$(api /api/status | jq -r '.warnings | join(",")')"
+same "再次送達後警告解除" "" "$(api /api/status | jq -r '.warnings | join(",")')"
 same "副本內容相同" "$(in_volume "sha256sum < /backups/$name")" "$(sha256sum < "$offsite/$name")"
 
 step "由異機副本還原到獨立環境"

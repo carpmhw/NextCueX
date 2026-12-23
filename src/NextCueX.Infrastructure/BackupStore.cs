@@ -14,7 +14,7 @@ public sealed partial class BackupStore(StoragePaths paths, TimeProvider clock)
 {
     public const string Daily = "daily";
 
-    /// <summary>由 scripts/copy-backups.sh 在副本送達另一台裝置後更新，修改時間即最後成功時間。</summary>
+    /// <summary>由 scripts/copy-backups.sh 在副本送達另一台裝置後更新，修改時間即最後成功時間。不存在代表未啟用異機備份。</summary>
     public const string CopyMarker = ".copied";
 
     // 產生一致性備份。VACUUM INTO 可在服務寫入時執行，且不會帶入已刪除內容的殘留。
@@ -88,13 +88,16 @@ public sealed partial class BackupStore(StoragePaths paths, TimeProvider clock)
         return (List().FirstOrDefault()?.CreatedAtUtc, File.Exists(marker) ? File.GetLastWriteTimeUtc(marker) : null);
     }
 
-    // 超過 48 小時未成功，或從未成功時的警告代碼。
+    // 超過 48 小時未成功時的警告代碼。異機備份為選用，曾經送達過才監控，用來發現排程中斷。
     public IReadOnlyList<string> Warnings()
     {
         var limit = clock.GetUtcNow().UtcDateTime.AddHours(-48);
         var (backup, copied) = LastSuccess();
-        return [.. new[] { ("BACKUP_STALE", backup), ("BACKUP_COPY_STALE", copied) }
-            .Where(w => w.Item2 is null || w.Item2 < limit).Select(w => w.Item1)];
+        return
+        [
+            .. backup is null || backup < limit ? ["BACKUP_STALE"] : Array.Empty<string>(),
+            .. copied < limit ? ["BACKUP_COPY_STALE"] : Array.Empty<string>(),
+        ];
     }
 
     // 備份時間在服務時區的日期。
