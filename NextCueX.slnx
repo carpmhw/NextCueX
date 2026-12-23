@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/NextCueX.Core/NextCueX.Core.csproj" />
+    <Project Path="src/NextCueX.Host/NextCueX.Host.csproj" />
+    <Project Path="src/NextCueX.Infrastructure/NextCueX.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/NextCueX.Tests/NextCueX.Tests.csproj" />
+  </Folder>
+</Solution>

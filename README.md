@@ -1,0 +1,241 @@
+# NextCueX
+
+自架、單人使用的繁體中文 AI 待辦助理。AI 客戶端透過 MCP 操作待辦，REST 提供相同資料。服務只發布到本機 `127.0.0.1`，尚未支援遠端連線。
+
+## 部署
+
+需要 Docker Engine 25 以上、Compose v2 與 `openssl`，送出異機備份另需 `rsync`。以下命令都在儲存庫根目錄執行。
+
+```bash
+cp deploy/.env.example deploy/.env && chmod 600 deploy/.env
+sed -i "s/^\(NextCueX__Clients__0__Token=\).*/\1$(openssl rand -hex 32)/" deploy/.env
+docker compose -f deploy/compose.yaml up -d --build --wait
+```
+
+服務位於 `http://127.0.0.1:5180`，主機重新開機後會自動啟動。確認可用：
+
+```bash
+TOKEN=$(sed -n 's/^NextCueX__Clients__0__Token=//p' deploy/.env)
+curl -sS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:5180/api/status
+```
+
+資料放在 `data` 與 `backups` 兩個資料卷，重建容器不受影響。**正式環境不可執行 `docker compose down -v`，它會同時刪除資料與備份。** 該命令只用於名稱以 `nextcuex-test` 開頭的專案。
+
+### 停止與啟動
+
+```bash
+docker compose -f deploy/compose.yaml stop      # 停止，主機重新開機後也不會自動啟動
+docker compose -f deploy/compose.yaml start     # 再次啟動
+```
+
+停止期間不會備份，重新啟動時若當天尚無備份會自動補做。
+
+### 客戶端與 token
+
+每個客戶端使用各自的名稱與 token，在 `deploy/.env` 以 `NextCueX__Clients__1__Name` 等編號增加，`Access` 可為 `ReadWrite` 或 `ReadOnly`。未設定、重複，或使用保留名稱 `system` 時，服務會拒絕啟動。
+
+更換 token 時保留名稱，歷程仍會歸在同一客戶端。移除該組設定即可單獨撤銷。修改後執行 `docker compose -f deploy/compose.yaml up -d --wait` 生效。
+
+服務只接受允許清單內的 Host 與 Origin，其他請求一律回 403。預設允許本機名稱、不允許任何瀏覽器來源，可用 `NextCueX__AllowedHosts` 與 `NextCueX__AllowedOrigins` 覆寫，多個值以分號分隔。
+
+### 備份
+
+服務啟動時與每小時檢查一次，當天還沒有備份就自動建立並檢查完整性。保留最近 7 份每日備份，以及更早的 4 份每週備份。手動與匯入前的備份不會自動刪除。
+
+```bash
+scripts/admin.sh backup                                            # 立即備份
+docker compose -f deploy/compose.yaml exec app ls -l /backups      # 列出備份
+docker compose -f deploy/compose.yaml cp app:/backups/<檔名> .     # 取出備份
+```
+
+**備份與資料在同一台主機，硬碟故障時會一起遺失，系統不會提醒這項風險。**
+
+### 異機備份（選用）
+
+要避免上述情況，可另外送一份到其他裝置。目的地可以是 SSH 位置，或已掛載的網路磁碟（NFS、SMB、SSHFS）內的既有目錄：
+
+```bash
+scripts/copy-backups.sh 使用者@主機:目錄/
+```
+
+確認可執行後以 `crontab -e` 排程。SSH 須使用免密碼的金鑰：
+
+```text
+30 3 * * * <儲存庫絕對路徑>/scripts/copy-backups.sh 使用者@主機:目錄/ 2>&1 | logger -t nextcuex-backup
+```
+
+首次送達後，服務就會開始監控是否中斷。停用時移除排程，並執行 `docker compose -f deploy/compose.yaml exec app rm /backups/.copied`。
+
+此腳本不刪除目的地的檔案，舊副本請自行清理。備份內容未加密，請限制目的地的存取權限。
+
+### 備份警告
+
+`/api/status` 的 `warnings` 與服務日誌會在下列情況警告：
+
+| 代碼 | 意義 |
+|---|---|
+| `BACKUP_STALE` | 最近 48 小時沒有成功的備份 |
+| `BACKUP_COPY_STALE` | 曾啟用異機備份，但最近 48 小時沒有送達 |
+
+### 還原演練
+
+在獨立的專案還原，不影響正式資料：
+
+```bash
+# 還原並顯示待辦與歷程筆數
+COMPOSE_PROJECT_NAME=nextcuex-test-restore scripts/admin.sh restore <備份檔路徑>
+# 於 5181 埠核對內容
+NEXTCUEX_PORT=5181 docker compose -p nextcuex-test-restore -f deploy/compose.yaml up -d --wait
+# 結束後刪除演練環境，不可省略 -p
+docker compose -p nextcuex-test-restore -f deploy/compose.yaml down -v
+```
+
+### 升級
+
+```bash
+scripts/admin.sh backup      # 記下檔名，回復時使用
+git pull
+# 將 deploy/.env 的 NEXTCUEX_VERSION 改為新版本
+docker compose -f deploy/compose.yaml up -d --build --wait
+```
+
+升級失敗時，用舊映像搭配升級前的備份回復。舊映像在確認新版本穩定前不要刪除。
+
+```bash
+docker compose -f deploy/compose.yaml stop
+# 將 deploy/.env 的 NEXTCUEX_VERSION 改回舊版本
+scripts/admin.sh restore <升級前的備份檔名> --replace
+docker compose -f deploy/compose.yaml up -d --wait --no-build
+```
+
+`--replace` 會將換下的資料庫移到資料卷的 `/data/replaced/`，不會刪除。升級後才新增的內容不在備份中，可取出該檔案，依「還原演練」查看：
+
+```bash
+docker compose -f deploy/compose.yaml exec app ls /data/replaced
+docker compose -f deploy/compose.yaml cp app:/data/replaced/<時間>/nextcuex.db .
+```
+
+### 由 TODO.md 匯入
+
+格式見 [維護指引](trials/p0-markdown/AGENT-GUIDE.md)。
+
+```bash
+chmod a-w TODO.md                              # 先凍結原檔
+scripts/admin.sh import < TODO.md              # 預覽，不寫入
+scripts/admin.sh import --commit < TODO.md     # 備份後匯入
+```
+
+預覽會列出新增、已存在、衝突與無效的行，只要有衝突或無效就整批不寫入。重複匯入同一份檔案不會產生重複事項。匯入後以服務內的資料為準，不再修改原檔。來源只有建立日期，因此建立時間記為當日零時。
+
+### 清除誤存的機密
+
+只能在主機執行，會短暫停止服務：
+
+```bash
+scripts/admin.sh purge <編號> [要一併檢查的檔案或目錄…]
+```
+
+再次輸入編號後，會永久清除該筆待辦、歷程與請求紀錄並重整資料庫，再列出仍可能含有舊內容的備份與檔案。確認不需要後自行刪除：
+
+```bash
+docker compose -f deploy/compose.yaml exec app rm /backups/<檔名>
+```
+
+若顯示尚未重整，代表磁碟空間不足等原因使舊內容仍留在檔案中，排除後執行 `scripts/admin.sh compact`。
+
+清除無法撤回已外洩的內容，密碼或憑證請立即更換。
+
+## 連接 AI 客戶端
+
+MCP 端點為 `http://127.0.0.1:5180/mcp`（Streamable HTTP），使用與 REST 相同的 token。以 Claude Code 為例：
+
+```bash
+claude mcp add --transport http nextcuex http://127.0.0.1:5180/mcp --header "Authorization: Bearer $TOKEN"
+```
+
+| 工具 | 類型 | 用途 |
+|---|---|---|
+| `get_context` | 讀取 | 現在時間、星期、本週與下週起訖日，以及寫入用的識別碼 |
+| `list_tasks` | 讀取 | 搜尋與篩選 |
+| `get_task` | 讀取 | 單筆最新內容，可附歷程 |
+| `get_summary` | 讀取 | 日或週摘要 |
+| `create_task` | 寫入 | 新增 |
+| `update_task` | 寫入 | 局部修改 |
+| `set_task_status` | 寫入 | 完成、取消、重開 |
+
+唯讀 token 看不到也無法呼叫寫入工具。系統不會主動通知，也不支援週期事項。
+
+## API
+
+除了 `/health`，所有路徑都需要 `Authorization: Bearer <token>`。
+
+| 路徑 | 方法 | 用途 |
+|---|---|---|
+| `/api/tasks` | GET | 查詢，可用 `q`、`project`、`status`（可重複）、`dueFrom`、`dueTo`、`page`、`pageSize` |
+| `/api/tasks` | POST | 新增 |
+| `/api/tasks/{id}` | GET、PATCH | 讀取、局部修改 |
+| `/api/tasks/{id}/status` | POST | 變更狀態、完成、取消、重開 |
+| `/api/tasks/{id}/events` | GET | 異動歷程與來源客戶端 |
+| `/api/summary` | GET | 摘要，可用 `date` 與 `range=day` 或 `week` |
+| `/api/status` | GET | 版本、最近備份時間與警告 |
+
+```bash
+api() { curl -sS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' "$@"; echo; }
+
+api http://127.0.0.1:5180/api/tasks -d '{"requestId":"demo-1","title":"更新 NAS 憑證","dueDate":"2026-12-26"}'
+api -X PATCH http://127.0.0.1:5180/api/tasks/1 -d '{"requestId":"demo-2","expectedVersion":1,"patch":{"priority":"High"},"clearFields":["due"]}'
+api http://127.0.0.1:5180/api/tasks/1/status -d '{"requestId":"demo-3","expectedVersion":2,"status":"Done"}'
+api -G http://127.0.0.1:5180/api/tasks --data-urlencode 'q=憑證'
+api 'http://127.0.0.1:5180/api/summary?range=week'
+```
+
+- 每次寫入都要有新的 `requestId`。連線中斷時以相同 `requestId` 與內容重送，會得到原結果而不會重複寫入。
+- 修改時附上最後讀到的 `version` 作為 `expectedVersion`。回 409 `VERSION_CONFLICT` 時，重新讀取後再決定是否修改。
+- `dueDate` 是日期，`dueAt` 是含時差的精確時間，兩者擇一。清除欄位使用 `clearFields`，不可傳 `null`。
+- `dateHint` 與 `remindHint` 保留「下個月」等原話，並各自以 `dateHintRecordedOn`、`remindHintRecordedOn` 記錄說話當天的日期，未提供時由服務填入。
+- 值為空的欄位不會出現在回應中。
+- 寫入回應的 `warnings` 含 `DUE_IN_PAST` 時，表示已寫入但期限早於現在。
+- 錯誤格式為 `{"code":"…","message":"…"}`。
+
+## 開發
+
+需要 .NET SDK 10.0.100 以上。
+
+```bash
+dotnet restore --locked-mode
+dotnet build --configuration Release --no-restore
+dotnet test --configuration Release --no-build
+scripts/deploy-test.sh      # 以假資料驗證容器部署、匯入、還原、回復與清除，約 1 分鐘，需要 jq
+```
+
+不使用容器啟動：
+
+```bash
+export NextCueX__DatabasePath=/tmp/nextcuex/nextcuex.db
+export NextCueX__Clients__0__Name=dev
+export NextCueX__Clients__0__Token="$(openssl rand -hex 32)"
+export NextCueX__Clients__0__Access=ReadWrite
+dotnet run --project src/NextCueX.Host --configuration Release --no-build
+```
+
+token 也可改用 secret 檔，以 `NextCueX__Clients__0__TokenFile` 指定路徑並移除 `Token`。備份預設放在資料庫旁的 `backups` 目錄，可用 `NextCueX__BackupPath` 指定。
+
+PR 會執行建置與測試，目標為 `main` 的 PR 另外執行部署驗收。
+
+### 新增資料庫遷移
+
+```bash
+dotnet tool restore
+dotnet ef migrations add <名稱> --project src/NextCueX.Infrastructure --startup-project src/NextCueX.Host
+```
+
+### 對話評測
+
+以 Claude Code 對假資料執行 B01–B14 與補充案例，每段對話各用獨立的服務與資料庫。會使用你的 Claude 帳號額度。
+
+```bash
+dotnet build --configuration Release
+python3 evals/run.py --runs 5 --out evals/runs/<名稱>.jsonl
+```
+
+更換模型、工具說明或伺服器說明後須重跑。自動判定之外，仍要閱讀對話紀錄確認語意。
