@@ -190,6 +190,26 @@ public class McpTests
     }
 
     [Fact]
+    public async Task 初始化時直接提供深淺色品牌圖示_不依賴管理頁()
+    {
+        using var app = new TestApp();
+        await using var mcp = await app.Mcp();
+        var icons = mcp.ServerInfo!.Icons;
+        Assert.NotNull(icons);
+        Assert.Equal(2, icons.Count);
+        foreach (var (theme, file) in new[] { ("light", "icon.png"), ("dark", "icon-dark.png") })
+        {
+            var icon = Assert.Single(icons, item => item.Theme == theme);
+            Assert.Equal("image/png", icon.MimeType);
+            Assert.Equal("128x128", Assert.Single(icon.Sizes!));
+            const string prefix = "data:image/png;base64,";
+            Assert.StartsWith(prefix, icon.Source);
+            var png = Convert.FromBase64String(icon.Source[prefix.Length..]);
+            Assert.Equal(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "samples", file)), png);
+        }
+    }
+
+    [Fact]
     public async Task 伺服器說明的前_512_字元已包含三項必守規則()
     {
         using var app = new TestApp();

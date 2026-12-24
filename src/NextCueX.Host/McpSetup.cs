@@ -33,7 +33,23 @@ public static class McpSetup
         - 批次修改：先列出影響的編號，取得同意後逐筆執行，分別回報成功與失敗。
         """;
 
-    // 註冊無狀態的 MCP 服務與工具。工具由 TaskTools 與 ReminderTools 的公開方法產生。
+    // 直接內嵌圖示，讓遠端客戶端不必另行存取只在本機開放的管理頁。
+    static Icon BrandIcon(string file, string theme)
+    {
+        using var stream = typeof(McpSetup).Assembly.GetManifestResourceStream($"Mcp.{file}")
+            ?? throw new InvalidOperationException($"缺少 MCP 品牌圖示：{file}");
+        var png = new byte[stream.Length];
+        stream.ReadExactly(png);
+        return new Icon
+        {
+            Source = "data:image/png;base64," + Convert.ToBase64String(png),
+            MimeType = "image/png",
+            Sizes = ["128x128"],
+            Theme = theme,
+        };
+    }
+
+    // 註冊時先編碼圖示，避免無狀態的 MCP 請求重複讀取組件資源。
     public static void AddTaskMcp(this IServiceCollection services)
     {
         var options = new McpServerToolCreateOptions
@@ -57,9 +73,15 @@ public static class McpSetup
         bool IsAvailable(Tool tool, MessageContext context) =>
             methods[tool.Name].DeclaringType != typeof(ReminderTools) || context.Services!.GetRequiredService<NotificationOptions>().Enabled;
 
+        var info = new Implementation
+        {
+            Name = "NextCueX",
+            Version = typeof(McpSetup).Assembly.GetName().Version!.ToString(3),
+            Icons = [BrandIcon("icon.png", "light"), BrandIcon("icon-dark.png", "dark")],
+        };
         services.AddMcpServer(server =>
             {
-                server.ServerInfo = new() { Name = "NextCueX", Version = typeof(McpSetup).Assembly.GetName().Version!.ToString(3) };
+                server.ServerInfo = info;
                 server.ServerInstructions = Instructions;
             })
             .WithHttpTransport(http => http.Stateless = true)

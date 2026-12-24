@@ -33,6 +33,11 @@ button:disabled { opacity: .6; }
 .hint { font-size: .8125rem; color: var(--sub); margin-top: .25rem; }
 
 /* 頁首：今天以日曆紙的大字日期呈現，週日用紅色 */
+#top { background: url("icon.svg") right 1.25rem top 1.25rem / 1.75rem no-repeat; }
+@media (prefers-color-scheme: dark) {
+  #top { background-image: url("icon-dark.svg"); }
+}
+#top > :first-child { padding-inline-end: 3.5rem; }
 .leaf { --ink: var(--green); display: flex; align-items: center; gap: .85rem; padding: 1rem 1.25rem .25rem; color: var(--ink); }
 .leaf.sunday { --ink: var(--red); }
 .leaf .day { font: 4.75rem/.8 "Date Digits", serif; padding-block: .3rem .4rem; }
@@ -119,6 +124,8 @@ fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 .conflict dd > * { min-width: 0; }
 
 #login { display: grid; gap: .6rem; padding: max(3rem, 16dvh) 1.5rem 2rem; }
+.brand { display: flex; align-items: center; gap: .55rem; margin-bottom: 1rem; font-size: 1.5rem; font-weight: 750; letter-spacing: -.04em; }
+.brand img { display: block; }
 #login h1 { font-size: 1.375rem; }
 #login label { margin-top: .75rem; font-weight: 700; }
 

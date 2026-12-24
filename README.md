@@ -184,7 +184,10 @@ docker compose -f deploy/compose.yaml restart ntfy
 
 ## 連接 AI 客戶端
 
-MCP 端點為 `http://127.0.0.1:5180/mcp`（Streamable HTTP），使用與 REST 相同的 token。以 Claude Code 為例：
+MCP 端點為 `http://127.0.0.1:5180/mcp`（Streamable HTTP），使用與 REST 相同的 token。
+初始化回應的 `serverInfo.icons` 內含淺色與深色兩款 128 × 128 PNG [品牌圖示](brand/README.md)，無須開放管理頁或提供圖片網址。是否顯示圖示由客戶端決定，ChatGPT 外掛清單的呈現仍待實測。
+
+以 Claude Code 為例：
 
 ```bash
 claude mcp add --transport http nextcuex http://127.0.0.1:5180/mcp --header "Authorization: Bearer $TOKEN"
