@@ -122,7 +122,32 @@ docker compose -f deploy/compose.yaml cp app:/data/replaced/<時間>/nextcuex.db
 
 ### 由 TODO.md 匯入
 
-格式見 [維護指引](trials/p0-markdown/AGENT-GUIDE.md)。
+一行一筆，備註寫在下方的縮排引言，可有多行。`#` 開頭的標題與空白行會略過：
+
+```markdown
+- [ ] 標題 | id=MD-001 | status=Todo | due=2026-12-26 | priority=Normal | created=2026-12-22
+  > 備註
+```
+
+| 欄位 | 規則 |
+|---|---|
+| `id` | 必填，不可重複 |
+| `status` | 必填。`Inbox`、`Todo`、`InProgress`、`Waiting`、`Someday`、`Done`、`Cancelled` |
+| `created` | 必填，建立日期 |
+| `due` | 只有日期的期限 |
+| `dueAt` | 有時刻的期限，須含時差，例如 `2026-12-23T09:00+08:00`。不可與 `due` 並存 |
+| `priority` | `Low`、`Normal`、`High`，省略時為 `Normal` |
+| `project` | 專案名稱 |
+| `hint` | 模糊時間的原話，例如「下個月」 |
+| `remind` | 提醒要求的原話，例如「明早八點」。匯入後不會自動建立提醒 |
+| `hintOn` | 說出 `hint` 或 `remind` 的日期，有原話時必填 |
+| `review` | 回顧日 |
+| `completed` | 完成時間，須含時差 |
+
+- 沒有值的欄位整個省略。標題中的直線寫成 `\|`。
+- 只有 `Done` 使用 `[x]`，且必須有 `completed`。其他狀態都用 `[ ]`。
+- `Someday` 不可有期限。
+
 
 ```bash
 chmod a-w TODO.md                              # 先凍結原檔

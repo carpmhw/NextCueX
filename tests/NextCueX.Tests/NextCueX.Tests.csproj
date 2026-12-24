@@ -15,7 +15,7 @@
   </ItemGroup>
   <ItemGroup>
     <!-- 匯入須能處理 P0 實際試用的樣本，因此直接引用，不另外複製。 -->
-    <Content Include="../../trials/p0-markdown/samples/*.md" LinkBase="samples" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="samples/*.md" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />

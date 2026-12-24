@@ -82,7 +82,7 @@ same "接受來自手機頁的寫入" 409 "$(from_origin http://127.0.0.1:5190)"
 same "拒絕其他網頁的寫入" 403 "$(from_origin http://localhost:5190)"
 
 step "匯入"
-samples=trials/p0-markdown/samples
+samples=tests/NextCueX.Tests/samples
 scripts/admin.sh import < $samples/md-001-006.md > "$work/preview"
 same "預覽不寫入" 1 "$(total)"
 refuses "拒絕無效來源" "整批不寫入" scripts/admin.sh import --commit < $samples/invalid.md
