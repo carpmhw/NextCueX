@@ -18,6 +18,7 @@ public static class TaskEndpoints
                 ParseDate(dueFrom, "dueFrom"), ParseDate(dueTo, "dueTo"), page, pageSize), ct));
         read.MapGet("/tasks/{id:int}", (int id, TaskService tasks, CancellationToken ct) => tasks.GetAsync(id, ct));
         read.MapGet("/tasks/{id:int}/events", (int id, TaskService tasks, CancellationToken ct) => tasks.GetEventsAsync(id, ct));
+        read.MapGet("/changes", (TaskService tasks, ClaimsPrincipal user, CancellationToken ct) => tasks.GetChangesAsync(user.Identity!.Name!, ct));
         read.MapGet("/summary", (TaskService tasks, CancellationToken ct, string? date, string range = "day") =>
             tasks.SummarizeAsync(ParseDate(date, "date"), range switch
             {

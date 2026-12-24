@@ -59,9 +59,11 @@ public sealed class TestApp : IDisposable
 {
     public static readonly TestClient ChatGpt = new("chatgpt", "token-chatgpt-0123456789abcdef0123456789");
     public static readonly TestClient Claude = new("claude", "token-claude-0123456789abcdef0123456789");
+    public static readonly TestClient Phone = new("phone", "token-phone-0123456789abcdef0123456789");
     public static readonly TestClient Viewer = new("viewer", "token-viewer-0123456789abcdef0123456789", "ReadOnly");
 
     readonly string _directory = Directory.CreateTempSubdirectory("nextcuex-test-").FullName;
+    readonly int? _port;
     WebApplicationFactory<Program>? _factory;
 
     public TestClock Clock { get; } = new();
@@ -77,6 +79,30 @@ public sealed class TestApp : IDisposable
     /// <summary>設定通知管道後啟動，可附加其他設定。</summary>
     public static TestApp WithReminders(params (string Key, string Value)[] settings) =>
         new([("NextCueX:Ntfy:Url", "http://ntfy"), ("NextCueX:Ntfy:Topic", "todo"), ("NextCueX:Ntfy:Token", FakeNtfy.Token), .. settings]);
+
+    /// <summary>監聽實際的連接埠並開放手機頁，供瀏覽器連線。重新啟動時沿用同一個埠。</summary>
+    public static TestApp ForBrowser()
+    {
+        using var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        return new(port);
+    }
+
+    /// <summary>以指定的埠啟動，另加入手機專用的客戶端。</summary>
+    TestApp(int port)
+    {
+        _port = port;
+        // 不指定時會沿用 appsettings.json 的埠，與正在執行的服務相撞。
+        Settings = [("Urls", $"http://localhost:{port}"), ("NextCueX:AllowedHosts", $"localhost;{PageHost}"), ("NextCueX:AllowedOrigins", PageUrl)];
+        Http = Start([ChatGpt, Claude, Viewer, Phone]);
+    }
+
+    /// <summary>由測試瀏覽器對應到本機的網域。瀏覽器視 localhost 為安全環境，與手機以 http 連線的條件不同。</summary>
+    public const string PageHost = "nas.test";
+
+    public string PageUrl => $"http://{PageHost}:{_port}";
 
     /// <summary>以額外設定啟動，使用預設的三個客戶端。</summary>
     TestApp((string Key, string Value)[] settings)
@@ -118,6 +144,8 @@ public sealed class TestApp : IDisposable
         if (clients.Any(c => c.Audience is not null))
             settings = settings.Append(KeyValuePair.Create("NextCueX:CloudflareTeam", FakeCloudflare.Team));
         _factory = CreateFactory(settings.Concat(Settings.Select(s => KeyValuePair.Create(s.Key, s.Value))));
+        if (_port is not null)
+            _factory.UseKestrel();
         return As(ChatGpt);
     }
 

@@ -131,6 +131,13 @@ public sealed class TaskService(ITaskStore store, TimeProvider clock)
             JsonSerializer.Deserialize<Dictionary<string, FieldChange>>(e.ChangesJson, TodoJson.Options)!))]);
     }
 
+    // 列出一天內各待辦最後由誰異動。獨立於清單與摘要，不改變 AI 工具共用的回應內容。
+    public async Task<ChangeList> GetChangesAsync(string client, CancellationToken ct)
+    {
+        var events = await store.ListLatestEventsAsync(LocalTime.Now(clock).Utc.AddDays(-1), ct);
+        return new(client, [.. events.Select(e => new ChangeView(e.TaskId, e.Type, e.Client, e.OccurredAtUtc))]);
+    }
+
     // 篩選並分頁。期限區間以服務時區的日期解讀。
     public async Task<TaskPage> SearchAsync(TaskQuery query, CancellationToken ct)
     {

@@ -1,6 +1,6 @@
 # NextCueX
 
-自架、單人使用的繁體中文 AI 待辦助理。AI 客戶端透過 MCP 操作待辦，REST 提供相同資料。服務預設只發布到本機 `127.0.0.1`，可選擇經 Cloudflare Tunnel 讓 ChatGPT 等外部客戶端登入使用，也可啟用手機提醒。
+自架、單人使用的繁體中文 AI 待辦助理。AI 客戶端透過 MCP 操作待辦，REST 提供相同資料。服務預設只發布到本機 `127.0.0.1`，可選擇經 Cloudflare Tunnel 讓 ChatGPT 等外部客戶端登入使用，也可啟用手機提醒，或在家中區域網路用手機瀏覽與編輯待辦。
 
 ## 部署
 
@@ -259,6 +259,44 @@ docker compose -f deploy/compose.yaml --profile notify rm -sf ntfy
 docker compose -f deploy/compose.yaml up -d --wait
 ```
 
+## 手機頁（選用）
+
+在家中區域網路以手機瀏覽、搜尋、新增與編輯待辦，與 AI 使用同一份資料。預設關閉，只在 `NextCueX__AllowedOrigins` 列出的網址提供。
+
+> 區域網路連線使用未加密的 HTTP，token 會以明文傳送，只適合可信任的網路。不要將公開網址加入 `NextCueX__AllowedOrigins`。已啟用手機提醒時，`NEXTCUEX_BIND=0.0.0.0` 也會開放 ntfy 的埠，仍由 ntfy 帳號保護。
+
+### 1. 啟用
+
+在 `deploy/.env` 設定，`192.168.1.10` 改為服務主機的區域網路 IP。已有相同名稱的設定時直接修改，`NextCueX__AllowedHosts` 須保留原有的網域，客戶端編號接續既有的編號：
+
+```text
+NEXTCUEX_BIND=0.0.0.0
+NextCueX__AllowedHosts=localhost;127.0.0.1;192.168.1.10
+NextCueX__AllowedOrigins=http://192.168.1.10:5180
+NextCueX__Clients__1__Name=phone
+NextCueX__Clients__1__Token=<執行 openssl rand -hex 10 產生>
+NextCueX__Clients__1__Access=ReadWrite
+```
+
+這組 token 需要用手機輸入，因此長度較短。請勿與其他客戶端共用，變更紀錄才能分辨是誰修改的。
+
+```bash
+docker compose -f deploy/compose.yaml up -d --wait
+```
+
+### 2. 登入
+
+手機連上同一個 Wi-Fi，以瀏覽器開啟 `http://192.168.1.10:5180`，輸入 token。只需輸入一次。可從瀏覽器選單選「加到主畫面」。
+
+### 3. 使用
+
+- **今天**列出今天到期、進行中與等待中的事，**逾期**、**待回顧**與**收件匣**各有分頁。沒有日期的事在**搜尋**可以找到。
+- 點圓圈即完成，可在數秒內復原。點標題可編輯，也可查看變更紀錄。
+- 黃底文字表示 AI 或其他客戶端在一天內改過這筆。
+- 編輯期間如果有人先改了同一筆，儲存時會列出雙方的差異，不會直接覆蓋。
+
+手機遺失時，移除該組客戶端設定並重建容器即可撤銷。停用手機頁則清空 `NextCueX__AllowedOrigins`。
+
 ## 遠端連線
 
 讓 ChatGPT 等無法連到本機的客戶端使用。Cloudflare Access 負責登入，服務再驗證 Cloudflare 簽發的憑證，並核對應用程式與信箱。需要 Cloudflare 上的網域與已運作的 Tunnel。
@@ -329,7 +367,7 @@ docker compose --env-file deploy/.env.remote-test -f deploy/compose.yaml down -v
 |---|---|---|
 | 撤銷單一客戶端 | 從 `deploy/.env` 移除該組設定，並重建容器 | 立即 |
 | 撤銷登入 | 在 Access 撤銷使用者的工作階段或移除政策 | 最長至存取權杖到期 |
-| 停用全部遠端連線 | 刪除 Tunnel 的公開主機名稱，並移除 `NEXTCUEX_BIND` 後重建容器 | 立即 |
+| 停用全部遠端連線 | 刪除 Tunnel 的公開主機名稱，並移除 `NEXTCUEX_BIND` 後重建容器。仍要使用手機頁時保留 `NEXTCUEX_BIND` | 立即 |
 
 重建容器使用 `docker compose -f deploy/compose.yaml up -d --wait`。**`restart` 或 `stop` 後再 `start` 不會套用新設定，被撤銷的客戶端仍可存取。**
 
@@ -344,6 +382,7 @@ docker compose --env-file deploy/.env.remote-test -f deploy/compose.yaml down -v
 | `/api/tasks/{id}` | GET、PATCH | 讀取、局部修改 |
 | `/api/tasks/{id}/status` | POST | 變更狀態、完成、取消、重開 |
 | `/api/tasks/{id}/events` | GET | 異動歷程與來源客戶端 |
+| `/api/changes` | GET | 一天內異動過的待辦，各列出最後一次的來源客戶端 |
 | `/api/summary` | GET | 摘要，可用 `date` 與 `range=day` 或 `week` |
 | `/api/reminders` | GET | 查詢提醒，可用 `taskId`、`status`（可重複）、`from`、`to`、`page`、`pageSize` |
 | `/api/reminders` | POST | 新增提醒 |
@@ -374,11 +413,13 @@ api -X PATCH http://127.0.0.1:5180/api/reminders/1 -d '{"requestId":"demo-5","ex
 
 ## 開發
 
-需要 .NET SDK 10.0.100 以上。
+需要 .NET SDK 10.0.100 以上。手機頁位於 `src/NextCueX.Host/wwwroot`，不需建置工具，測試使用 Playwright 的 Chromium，首次執行前先安裝。
 
 ```bash
 dotnet restore --locked-mode
 dotnet build --configuration Release --no-restore
+playwright=tests/NextCueX.Tests/bin/Release/net10.0/.playwright
+$playwright/node/linux-x64/node $playwright/package/cli.js install --with-deps chromium
 dotnet test --configuration Release --no-build
 scripts/deploy-test.sh      # 以假資料驗證容器部署、匯入、還原、回復、清除與手機通知，約 3 分鐘，需要 jq
 ```

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="color-scheme" content="light dark">
+<title>待辦</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<form id="login" hidden>
+  <h1>連接你的待辦</h1>
+  <p>輸入這支手機專用的 token。只需要輸入一次，會保存在這個瀏覽器。</p>
+  <label for="token">Token</label>
+  <input id="token" type="text" required pattern="[\x21-\x7e\s]+" title="token 只有半形英數字，請切換輸入法" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go">
+  <p id="login-error" class="error" role="alert" hidden></p>
+  <button type="submit" class="primary">登入</button>
+</form>
+
+<div id="app" hidden>
+  <header id="top"></header>
+  <main id="list"></main>
+  <div id="bar">
+    <button type="button" id="add">新增</button>
+    <nav aria-label="清單">
+      <button type="button" data-view="today">今天<small></small></button>
+      <button type="button" data-view="overdue">逾期<small class="late"></small></button>
+      <button type="button" data-view="review">待回顧<small></small></button>
+      <button type="button" data-view="inbox">收件匣<small></small></button>
+      <button type="button" data-view="search">搜尋</button>
+    </nav>
+  </div>
+</div>
+
+<dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+<div id="toast" popover="manual" role="status"></div>
+<noscript>這個頁面需要啟用 JavaScript。</noscript>
+</body>
+</html>

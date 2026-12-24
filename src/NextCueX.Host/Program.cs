@@ -48,6 +48,7 @@ using (var scope = app.Services.CreateScope())
 
 app.UseExceptionHandler(_ => { });
 app.UseSourceCheck();
+app.UseWebPage(); // 須在驗證與限流之前，載入頁面才不會占用匿名請求的額度
 app.UseAuthentication();
 app.UseRateLimiter(); // 須在驗證之後，才能依客戶端分別計算
 app.UseAuthorization();
