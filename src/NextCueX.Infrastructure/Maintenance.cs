@@ -66,7 +66,7 @@ public static class Maintenance
         return (string?)Database.Execute(connection, "SELECT Title FROM Tasks WHERE Id=$id", ("$id", id));
     }
 
-    // 永久清除待辦、歷程與請求紀錄並重整檔案。回傳來源編號、仍可能含舊內容的檔案，以及重整是否成功。
+    // 永久清除待辦、歷程、提醒與請求紀錄並重整檔案。回傳來源編號、仍可能含舊內容的檔案，以及重整是否成功。
     // 先找出其他檔案再刪除：刪除後就沒有可供比對的內容，中途失敗會讓使用者拿不到清單。
     public static (string? SourceId, IReadOnlyList<string> Remaining, bool Compacted) Purge(StoragePaths paths, int id, IEnumerable<string> otherPaths)
     {
@@ -87,7 +87,9 @@ public static class Maintenance
         {
             foreach (var sql in new[]
             {
-                "DELETE FROM RequestRecords WHERE json_extract(ResponseJson, '$.task.id')=$id",
+                "DELETE FROM RequestRecords WHERE json_extract(ResponseJson, '$.task.id')=$id OR json_extract(ResponseJson, '$.reminder.taskId')=$id",
+                "DELETE FROM Deliveries WHERE ReminderId IN (SELECT Id FROM Reminders WHERE TaskId=$id)",
+                "DELETE FROM Reminders WHERE TaskId=$id",
                 "DELETE FROM TaskEvents WHERE TaskId=$id",
                 "DELETE FROM Tasks WHERE Id=$id",
             })

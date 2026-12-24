@@ -20,7 +20,35 @@ public sealed class TestClock : TimeProvider
 {
     public DateTimeOffset Now { get; set; } = DateTimeOffset.Parse("2026-12-22T09:00:00+08:00");
 
+    readonly System.Collections.Concurrent.ConcurrentDictionary<ManualTimer, byte> _timers = new();
+
     public override DateTimeOffset GetUtcNow() => Now.ToUniversalTime();
+
+    /// <summary>計時器不會自行觸發，背景排程才不會與測試搶先執行。</summary>
+    public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+    {
+        var timer = new ManualTimer(this, () => callback(state)) { DueTime = dueTime };
+        _timers.TryAdd(timer, 0);
+        return timer;
+    }
+
+    /// <summary>觸發等待時間相符的計時器，回傳觸發的數量。</summary>
+    public int Fire(TimeSpan dueTime)
+    {
+        var timers = _timers.Keys.Where(t => t.DueTime == dueTime).ToArray();
+        foreach (var timer in timers)
+            timer.Callback();
+        return timers.Length;
+    }
+
+    sealed class ManualTimer(TestClock clock, Action callback) : ITimer
+    {
+        public TimeSpan DueTime { get; set; }
+        public Action Callback => callback;
+        public bool Change(TimeSpan dueTime, TimeSpan period) { DueTime = dueTime; return true; }
+        public void Dispose() => clock._timers.TryRemove(this, out _);
+        public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
+    }
 }
 
 /// <summary>TokenFile 有值時改由檔案提供 token，Token 只供測試送出請求。Audience 有值時改以 Cloudflare 登入驗證。</summary>
@@ -39,11 +67,33 @@ public sealed class TestApp : IDisposable
     public TestClock Clock { get; } = new();
     public LogSink Logs { get; } = new();
     public FakeCloudflare Cloudflare { get; } = new();
+    public FakeNtfy Ntfy { get; } = new();
     public string DatabasePath => Path.Combine(_directory, "nextcuex.db");
     public HttpClient Http { get; private set; }
 
     /// <summary>未指定客戶端時，使用兩個可讀寫與一個唯讀的客戶端。</summary>
     public TestApp(params TestClient[] clients) => Http = Start(clients.Length > 0 ? clients : [ChatGpt, Claude, Viewer]);
+
+    /// <summary>設定通知管道後啟動，可附加其他設定。</summary>
+    public static TestApp WithReminders(params (string Key, string Value)[] settings) =>
+        new([("NextCueX:Ntfy:Url", "http://ntfy"), ("NextCueX:Ntfy:Topic", "todo"), ("NextCueX:Ntfy:Token", FakeNtfy.Token), .. settings]);
+
+    /// <summary>以額外設定啟動，使用預設的三個客戶端。</summary>
+    TestApp((string Key, string Value)[] settings)
+    {
+        Settings = settings;
+        Http = Start([ChatGpt, Claude, Viewer]);
+    }
+
+    /// <summary>客戶端以外的設定，重新啟動時生效。</summary>
+    public (string Key, string Value)[] Settings { get; set; } = [];
+
+    /// <summary>執行一輪通知排程，與背景服務呼叫相同的入口。</summary>
+    public async Task Dispatch()
+    {
+        await using var scope = _factory!.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<NotificationDispatcher>().RunAsync(CancellationToken.None);
+    }
 
     /// <summary>以同一個資料庫重新啟動服務，可同時更換客戶端設定。</summary>
     public void Restart(params TestClient[] clients)
@@ -67,7 +117,7 @@ public sealed class TestApp : IDisposable
         });
         if (clients.Any(c => c.Audience is not null))
             settings = settings.Append(KeyValuePair.Create("NextCueX:CloudflareTeam", FakeCloudflare.Team));
-        _factory = CreateFactory(settings);
+        _factory = CreateFactory(settings.Concat(Settings.Select(s => KeyValuePair.Create(s.Key, s.Value))));
         return As(ChatGpt);
     }
 
@@ -82,7 +132,8 @@ public sealed class TestApp : IDisposable
             host.ConfigureLogging(logging => logging.ClearProviders().AddProvider(Logs).SetMinimumLevel(LogLevel.Trace)
                 .AddFilter<LogSink>(null, LogLevel.Trace));
             host.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<TimeProvider>(Clock))
-                .Configure<JwtBearerOptions>(TokenAuthentication.CloudflareScheme, options => options.BackchannelHttpHandler = Cloudflare));
+                .Configure<JwtBearerOptions>(TokenAuthentication.CloudflareScheme, options => options.BackchannelHttpHandler = Cloudflare)
+                .AddHttpClient(Notifications.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => Ntfy));
         });
 
     /// <summary>以指定設定啟動並回傳拒絕啟動的例外；啟動成功則測試失敗。</summary>

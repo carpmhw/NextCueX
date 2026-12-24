@@ -143,6 +143,7 @@ public static class AdminCommands
         output.WriteLine(remaining.Count == 0 ? "檢查過的備份與檔案都不含此事項。" : "下列檔案仍含或可能含有舊內容，請自行決定是否刪除：");
         foreach (var path in remaining)
             output.WriteLine($"  {path}");
+        output.WriteLine("若已啟用手機提醒，ntfy 與手機可能仍有含標題的通知，處理方式見 README「清除誤存的機密」。");
         output.WriteLine("另一台裝置上的同名備份也含有相同內容，須另外處理。");
         if (sourceId is not null)
             output.WriteLine($"此事項由 TODO.md 匯入（{sourceId}），原檔與其副本仍有內容，再次匯入會重新建立。");

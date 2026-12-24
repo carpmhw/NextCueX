@@ -1,6 +1,6 @@
 # NextCueX
 
-自架、單人使用的繁體中文 AI 待辦助理。AI 客戶端透過 MCP 操作待辦，REST 提供相同資料。服務預設只發布到本機 `127.0.0.1`，可選擇經 Cloudflare Tunnel 讓 ChatGPT 等外部客戶端登入使用。
+自架、單人使用的繁體中文 AI 待辦助理。AI 客戶端透過 MCP 操作待辦，REST 提供相同資料。服務預設只發布到本機 `127.0.0.1`，可選擇經 Cloudflare Tunnel 讓 ChatGPT 等外部客戶端登入使用，也可啟用手機提醒。
 
 ## 部署
 
@@ -78,6 +78,7 @@ scripts/copy-backups.sh 使用者@主機:目錄/
 |---|---|
 | `BACKUP_STALE` | 最近 48 小時沒有成功的備份 |
 | `BACKUP_COPY_STALE` | 曾啟用異機備份，但最近 48 小時沒有送達 |
+| `NOTIFICATION_FAILING` | 有手機通知連續三次未成功，仍在重試 |
 
 ### 還原演練
 
@@ -87,10 +88,12 @@ scripts/copy-backups.sh 使用者@主機:目錄/
 # 還原並顯示待辦與歷程筆數
 COMPOSE_PROJECT_NAME=nextcuex-test-restore scripts/admin.sh restore <備份檔路徑>
 # 於 5181 埠核對內容
-NEXTCUEX_PORT=5181 docker compose -p nextcuex-test-restore -f deploy/compose.yaml up -d --wait
+COMPOSE_PROFILES= NEXTCUEX_PORT=5181 docker compose -p nextcuex-test-restore -f deploy/compose.yaml up -d --wait
 # 結束後刪除演練環境，不可省略 -p
 docker compose -p nextcuex-test-restore -f deploy/compose.yaml down -v
 ```
+
+清空 `COMPOSE_PROFILES` 是為了不啟動 ntfy，演練環境因此不會把提醒送到手機。
 
 ### 升級
 
@@ -145,6 +148,13 @@ docker compose -f deploy/compose.yaml exec app rm /backups/<檔名>
 
 若顯示尚未重整，代表磁碟空間不足等原因使舊內容仍留在檔案中，排除後執行 `scripts/admin.sh compact`。
 
+已啟用手機提醒時，ntfy 最多保留三天的通知標題，可清空後重新啟動。手機上的通知須自行刪除：
+
+```bash
+docker compose -f deploy/compose.yaml exec ntfy sh -c 'rm -f /var/lib/ntfy/cache.db*'
+docker compose -f deploy/compose.yaml restart ntfy
+```
+
 清除無法撤回已外洩的內容，密碼或憑證請立即更換。
 
 ## 連接 AI 客戶端
@@ -165,7 +175,89 @@ claude mcp add --transport http nextcuex http://127.0.0.1:5180/mcp --header "Aut
 | `update_task` | 寫入 | 局部修改 |
 | `set_task_status` | 寫入 | 完成、取消、重開 |
 
-唯讀 token 看不到也無法呼叫寫入工具。系統不會主動通知，也不支援週期事項。
+啟用手機提醒後，另外提供：
+
+| 工具 | 類型 | 用途 |
+|---|---|---|
+| `create_reminder` | 寫入 | 在指定時間通知手機 |
+| `list_reminders` | 讀取 | 查詢提醒與投遞結果，並列出尚未設定的提醒原話 |
+| `update_reminder` | 寫入 | 改期或取消 |
+
+唯讀 token 看不到也無法呼叫寫入工具。不支援週期事項。啟用提醒後，已連線的客戶端可能需要重新整理工具清單才看得到新工具。
+
+## 手機提醒（選用）
+
+在指定時間將待辦標題送到手機，使用自架的 [ntfy](https://ntfy.sh)。以下為 Android 的設定，iPhone 的即時通知須經 ntfy.sh 中繼，未包含在內。
+
+### 1. 啟用
+
+```bash
+scripts/setup-notify.sh                                    # 啟動 ntfy、建立帳號，並寫入 deploy/.env
+docker compose -f deploy/compose.yaml up -d --wait
+```
+
+腳本會顯示手機登入用的帳號與密碼。手機帳號只能讀取，服務的憑證只能發送，未登入者兩者都不行。重新執行會換掉密碼與憑證。
+
+### 2. 讓手機連得到
+
+在 Tunnel 新增另一個公開主機名稱，例如 `ntfy.example.com`，服務位址依通道所在位置填寫：
+
+| 通道位置 | 服務位址 |
+|---|---|
+| 同一台主機，直接執行 | `http://127.0.0.1:5183` |
+| 其他主機，或在容器內執行 | `http://<服務主機的區域網路 IP>:5183`，並在 `deploy/.env` 設定 `NEXTCUEX_BIND=0.0.0.0` |
+
+ntfy App 無法通過 Cloudflare Access 的信箱登入，因此這個網址不要套用信箱政策，由 ntfy 的帳號保護。想多加一層時，可在 Access 建立服務憑證與 **Service Auth** 政策，再於 App 的「設定 → 進階 → 自訂標頭」填入 `CF-Access-Client-Id` 與 `CF-Access-Client-Secret`。
+
+確認未登入無法讀取：
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' 'https://ntfy.example.com/todo/json?poll=1'    # 應為 403
+```
+
+### 3. 設定手機
+
+1. 安裝 ntfy App，在設定的使用者管理新增 `https://ntfy.example.com` 與步驟 1 的帳號。
+2. 訂閱主題 `todo`，勾選使用其他伺服器並填入同一網址。
+3. 允許通知，並將 ntfy 排除在電池最佳化之外，否則手機休眠時可能延遲。
+
+### 早報與週報
+
+預設關閉。在 `deploy/.env` 設定後，執行 `docker compose -f deploy/compose.yaml up -d --wait` 生效：
+
+```text
+NextCueX__Summary__Daily=true      # 每日 08:00，當天的摘要
+NextCueX__Summary__Weekly=true     # 週日 20:00，下週的摘要
+```
+
+時間固定為台北時間。服務停止而錯過時，四小時內會補送，超過就略過。
+
+### 送達與補送
+
+- 每 10 秒檢查一次到期的提醒，送出失敗時以 1 至 15 分鐘的間隔重試。
+- 服務中斷後，24 小時內的提醒會補送並註明原定時間，更早的合併成一則漏送通知。
+- 完成或取消待辦時，未送出的提醒自動停用，重開待辦不會恢復。
+- 通知預設只含標題，手機離線期間最多保留三天。
+
+| 狀態 | 意義 |
+|---|---|
+| `Pending` | 等待送出，或送出失敗等待重試 |
+| `Sent` | ntfy 已接受，**不代表手機已顯示** |
+| `Unknown` | 已送出但沒有收到結果，重試時手機只會更新同一則通知 |
+| `Missed` | 超過 24 小時未送出 |
+| `Cancelled` | 已取消，或待辦已結束 |
+
+還原備份後，備份當時尚未送出的提醒會依上述規則再次送出。ntfy 的帳號與訊息不在備份內，遺失時重新執行 `scripts/setup-notify.sh` 即可。
+
+### 停用
+
+先移除 ntfy 容器，再從 `deploy/.env` 刪除 `COMPOSE_PROFILES` 與 `NextCueX__Ntfy__`、`NextCueX__Summary__` 開頭的設定，最後套用並刪除 Tunnel 的主機名稱：
+
+```bash
+docker compose -f deploy/compose.yaml --profile notify rm -sf ntfy
+# 編輯 deploy/.env
+docker compose -f deploy/compose.yaml up -d --wait
+```
 
 ## 遠端連線
 
@@ -253,6 +345,10 @@ docker compose --env-file deploy/.env.remote-test -f deploy/compose.yaml down -v
 | `/api/tasks/{id}/status` | POST | 變更狀態、完成、取消、重開 |
 | `/api/tasks/{id}/events` | GET | 異動歷程與來源客戶端 |
 | `/api/summary` | GET | 摘要，可用 `date` 與 `range=day` 或 `week` |
+| `/api/reminders` | GET | 查詢提醒，可用 `taskId`、`status`（可重複）、`from`、`to`、`page`、`pageSize` |
+| `/api/reminders` | POST | 新增提醒 |
+| `/api/reminders/{id}` | PATCH | 改期或取消提醒 |
+| `/api/deliveries` | GET | 最近 100 筆投遞紀錄，包含早報、週報與漏送通知，可用 `status`、`from`、`to` |
 | `/api/status` | GET | 版本、最近備份時間與警告 |
 
 ```bash
@@ -263,6 +359,9 @@ api -X PATCH http://127.0.0.1:5180/api/tasks/1 -d '{"requestId":"demo-2","expect
 api http://127.0.0.1:5180/api/tasks/1/status -d '{"requestId":"demo-3","expectedVersion":2,"status":"Done"}'
 api -G http://127.0.0.1:5180/api/tasks --data-urlencode 'q=憑證'
 api 'http://127.0.0.1:5180/api/summary?range=week'
+# 以下需要先啟用手機提醒，taskId 改為未完成的待辦編號
+api http://127.0.0.1:5180/api/reminders -d '{"requestId":"demo-4","taskId":2,"remindAt":"2026-12-25T08:00:00+08:00"}'
+api -X PATCH http://127.0.0.1:5180/api/reminders/1 -d '{"requestId":"demo-5","expectedVersion":1,"cancel":true}'
 ```
 
 - 每次寫入都要有新的 `requestId`。連線中斷時以相同 `requestId` 與內容重送，會得到原結果而不會重複寫入。
@@ -281,7 +380,7 @@ api 'http://127.0.0.1:5180/api/summary?range=week'
 dotnet restore --locked-mode
 dotnet build --configuration Release --no-restore
 dotnet test --configuration Release --no-build
-scripts/deploy-test.sh      # 以假資料驗證容器部署、匯入、還原、回復與清除，約 1 分鐘，需要 jq
+scripts/deploy-test.sh      # 以假資料驗證容器部署、匯入、還原、回復、清除與手機通知，約 3 分鐘，需要 jq
 ```
 
 不使用容器啟動：
@@ -307,7 +406,7 @@ dotnet ef migrations add <名稱> --project src/NextCueX.Infrastructure --startu
 
 ### 對話評測
 
-以 Claude Code 對假資料執行 B01–B14 與補充案例，每段對話各用獨立的服務與資料庫。會使用你的 Claude 帳號額度。
+以 Claude Code 對假資料執行 B01–B14 與補充案例，提醒送往模擬的 ntfy，每段對話各用獨立的服務與資料庫。會使用你的 Claude 帳號額度。
 
 ```bash
 dotnet build --configuration Release

@@ -32,13 +32,50 @@ services:
       # 啟動期間密集探測，讓 up --wait 不必等滿一個週期。
       start_period: 30s
       start_interval: 2s
-    logging:
+    logging: &logging
       driver: json-file
       options:
         max-size: 10m
         max-file: "3"
 
+  # 手機通知（選用），由 scripts/setup-notify.sh 啟用。服務在 ntfy 停止時仍可使用，因此不設啟動相依。
+  ntfy:
+    image: binwiederhier/ntfy:v2.39.0
+    command: serve
+    profiles: [notify]
+    environment:
+      NTFY_LISTEN_HTTP: ":80"
+      NTFY_AUTH_FILE: /var/lib/ntfy/user.db
+      NTFY_AUTH_DEFAULT_ACCESS: deny-all
+      NTFY_CACHE_FILE: /var/lib/ntfy/cache.db
+      # 手機離線期間的通知保留三天，恢復連線後補收。
+      NTFY_CACHE_DURATION: 72h
+      NTFY_WEB_ROOT: disable
+      # 經通道連入時以原始位址計算登入失敗次數，避免外人的失敗嘗試連帶封鎖手機。
+      NTFY_BEHIND_PROXY: "true"
+    ports:
+      - "${NEXTCUEX_BIND:-127.0.0.1}:${NTFY_PORT:-5183}:80"
+    volumes:
+      - ntfy:/var/lib/ntfy
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-Y", "off", "-q", "-T", "3", "-O", "/dev/null", "http://127.0.0.1/v1/health"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+    logging: *logging
+
 # 不可指定固定名稱或 external，否則測試與正式環境會共用資料。
 volumes:
   data:
   backups:
+  ntfy:

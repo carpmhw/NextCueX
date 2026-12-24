@@ -28,7 +28,7 @@ public static class FieldHelp
     public const string TimeZone = "IANA 時區，預設 Asia/Taipei。使用者沒提到就不要設定。";
     public const string DateHint = "無法換算成確切日期的時間原話，例如「下個月」「過陣子」。有這個欄位時不設期限。";
     public const string DateHintRecordedOn = "使用者說出 dateHint 的當地日期，預設今天。通常不必提供。";
-    public const string RemindHint = "提醒要求的原話，例如「明早八點提醒我」。只保存文字，系統不會主動通知。";
+    public const string RemindHint = "提醒要求的原話，例如「明早八點提醒我」。只保存文字，不會因此送出通知，有 create_reminder 工具時不要使用。";
     public const string RemindHintRecordedOn = "使用者說出 remindHint 的當地日期，預設今天。通常不必提供。";
     public const string ReviewDate = "重新浮現在摘要的日期，格式 yyyy-MM-dd。不是期限，不會造成逾期。";
 }

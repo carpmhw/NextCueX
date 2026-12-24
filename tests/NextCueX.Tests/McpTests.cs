@@ -138,6 +138,58 @@ public class McpTests
     }
 
     [Fact]
+    public async Task 提醒工具只在設定通知管道後出現_唯讀客戶端只能查詢()
+    {
+        string[] names = ["create_reminder", "list_reminders", "update_reminder"];
+        using (var disabled = new TestApp())
+        {
+            var client = await disabled.Mcp();
+            Assert.DoesNotContain((await client.ListToolsAsync()).Select(t => t.Name), names.Contains);
+            foreach (var name in names)
+                await Call(client, name, new { }, "REMINDERS_DISABLED");
+        }
+
+        using var app = TestApp.WithReminders();
+        var tools = await (await app.Mcp()).ListToolsAsync();
+        Assert.Equal(names, tools.Select(t => t.Name).Where(names.Contains).Order());
+        foreach (var tool in tools.Where(t => names.Contains(t.Name)))
+        {
+            Assert.Equal(tool.Name == "list_reminders", tool.ProtocolTool.Annotations!.ReadOnlyHint);
+            Assert.Contains("範例", tool.Description);
+            Assert.Contains("錯誤", tool.Description);
+            Assert.DoesNotMatch("\"null\"|:\\s*null", tool.JsonSchema.GetRawText());
+            Assert.All(JsonNode.Parse(tool.JsonSchema.GetRawText())!["properties"]!.AsObject(),
+                p => Assert.False(string.IsNullOrWhiteSpace((string?)p.Value!["description"]), $"{tool.Name}.{p.Key} 缺少說明"));
+        }
+        var viewer = await app.Mcp(TestApp.Viewer);
+        Assert.Equal(["list_reminders"], (await viewer.ListToolsAsync()).Select(t => t.Name).Where(names.Contains));
+        await Call(viewer, "create_reminder", new { taskId = 1, remindAt = "2026-12-23T08:00:00+08:00", requestId = "r" }, "FORBIDDEN");
+    }
+
+    [Fact]
+    public async Task 提醒的_MCP_與_REST_結果一致()
+    {
+        using var app = TestApp.WithReminders();
+        var mcp = await app.Mcp();
+        await Call(mcp, "create_task", new { title = "備份", requestId = "r1" });
+        var arguments = new { taskId = 1, remindAt = "2026-12-23T08:00:00+08:00", requestId = "r2" };
+        var created = await Call(mcp, "create_reminder", arguments);
+        Assert.Equal(created.ToJsonString(), (await Call(mcp, "create_reminder", arguments)).ToJsonString());
+        Assert.Equal((await app.Get("/api/reminders?taskId=1&status=Pending")).ToJsonString(),
+            (await Call(mcp, "list_reminders", new { taskId = 1, statuses = new[] { "Pending" } })).ToJsonString());
+
+        await Call(mcp, "create_reminder", new { taskId = 1, remindAt = "2026-12-23T08:00:00", requestId = "r3" }, "VALIDATION_FAILED");
+        await Call(mcp, "create_reminder", new { taskId = 9, remindAt = "2026-12-23T08:00:00+08:00", requestId = "r3" }, "TASK_NOT_FOUND");
+        await Call(mcp, "update_reminder", new { id = 1, expectedVersion = 5, requestId = "r3", cancel = true }, "VERSION_CONFLICT");
+        await Call(mcp, "update_reminder", new { id = 1, expectedVersion = 1, requestId = "r3" }, "VALIDATION_FAILED");
+        await Call(mcp, "list_reminders", new { statuses = new[] { "Nope" } }, "VALIDATION_FAILED");
+        var moved = await Call(mcp, "update_reminder", new { id = 1, expectedVersion = 1, requestId = "r3", remindAt = "2026-12-23T09:00:00+08:00" });
+        Assert.Equal(("2026-12-23T09:00:00+08:00", 2), ((string?)moved["reminder"]!["remindAt"], (int)moved["reminder"]!["version"]!));
+        var done = await Call(mcp, "set_task_status", new { id = 1, expectedVersion = 1, requestId = "r4", status = "Done" });
+        Assert.Equal([1], done["cancelledReminders"]!.AsArray().Select(r => (int)r!));
+    }
+
+    [Fact]
     public async Task 伺服器說明的前_512_字元已包含三項必守規則()
     {
         using var app = new TestApp();

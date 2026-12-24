@@ -13,8 +13,8 @@ public sealed record TaskDetail(TaskView Task, DateOnly ServerToday, string Serv
 /// </summary>
 public sealed class TaskTools(TaskService tasks, string client)
 {
-    const string RequestIdHelp = "這次寫入的識別碼。先呼叫 get_context，使用它回傳的 newRequestId，不可自行編造。同一輪寫入多筆時，在後面依序加上 -2、-3。重試同一次寫入時沿用原值，且其他參數也要完全相同。";
-    const string VersionHelp = "最近一次讀到的 version。";
+    internal const string RequestIdHelp = "這次寫入的識別碼。先呼叫 get_context，使用它回傳的 newRequestId，不可自行編造。同一輪寫入多筆時，在後面依序加上 -2、-3。重試同一次寫入時沿用原值，且其他參數也要完全相同。";
+    internal const string VersionHelp = "最近一次讀到的 version。";
 
     // 日期換算的基準必須來自伺服器，AI 所知的今天可能不正確。
     [McpServerTool(Name = "get_context", ReadOnly = true, OpenWorld = false)]
@@ -77,7 +77,7 @@ public sealed class TaskTools(TaskService tasks, string client)
     [Description("""
         新增一筆待辦。明確要做的事用 Todo，「有空再做」用 Someday（不可有期限），只是先記下用 Inbox。
         「下個月」「過陣子」等模糊時間不設期限：原話存入 dateHint，能推算期間時 reviewDate 設為期間首日。
-        「提醒我」的要求：status 用 Todo，原話存入 remindHint，reviewDate 設為提醒當日，不設期限，並告知使用者系統不會主動通知。
+        「提醒我」的要求：status 用 Todo，不設期限。有 create_reminder 工具時，不填 remindHint 與 reviewDate，新增成功後接著用該工具設定提醒；沒說幾點時先詢問再新增。沒有該工具時，原話存入 remindHint，reviewDate 設為提醒當日，並告知使用者系統不會主動通知。
         成功後依回應複述編號、日期與星期。possibleDuplicates 有編號時告知使用者可能重複，由使用者決定是否取消。warnings 含 DUE_IN_PAST 表示期限已過，須告知使用者。
         範例：{"title":"更新 NAS 憑證","status":"Todo","dueDate":"2026-12-26","requestId":"0b9f6c1e-…"} → {"task":{"id":12,"status":"Todo","dueDate":"2026-12-26","dueWeekday":"週六","version":1,…},"serverToday":"2026-12-22","possibleDuplicates":[],"warnings":[]}
         錯誤：VALIDATION_FAILED（欄位無效）、SOMEDAY_DUE_CONFLICT（Someday 不可有期限）、REQUEST_ID_REUSED（識別碼已用於不同內容。若這次是重試，代表先前的請求已經寫入，先搜尋確認，不可重新新增；否則換用新的識別碼）。
@@ -123,6 +123,7 @@ public sealed class TaskTools(TaskService tasks, string client)
     [McpServerTool(Name = "set_task_status", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
     [Description("""
         變更一筆待辦的狀態：完成用 Done，取消用 Cancelled，重開已結束的事項用 Todo。資料不會被刪除。
+        完成或取消時，未送出的提醒會停用並列於 cancelledReminders，須告知使用者。重開後不會自動恢復，需要時重新設定。
         吻合的事項不只一筆時，先請使用者選擇，不可自行挑一筆。要處理多筆時，先列出範圍取得同意，再逐筆呼叫並分別回報結果。
         範例：{"id":12,"expectedVersion":1,"requestId":"9c41…","status":"Done"} → {"task":{"id":12,"status":"Done","completedAtUtc":"2026-12-22T01:00:00Z","version":2,…},…}
         錯誤：VERSION_CONFLICT（重新讀取並向使用者說明差異）、INVALID_STATUS_TRANSITION（已結束，須先重開為 Todo）、SOMEDAY_DUE_CONFLICT、TASK_NOT_FOUND、VALIDATION_FAILED、REQUEST_ID_REUSED。

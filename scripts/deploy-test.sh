@@ -13,7 +13,7 @@ chmod +x "$work/fake-ssh"
 export RSYNC_RSH="$work/fake-ssh"
 token=$(openssl rand -hex 32)
 printf 'NextCueX__Clients__0__Name=deploy-test\nNextCueX__Clients__0__Token=%s\nNextCueX__Clients__0__Access=ReadWrite\n' "$token" > "$work/env"
-export COMPOSE_ENV_FILES=/dev/null NEXTCUEX_ENV_FILE="$work/env" NEXTCUEX_VERSION=0.0.1 NEXTCUEX_PORT=5190 COMPOSE_PROJECT_NAME=$MAIN
+export COMPOSE_ENV_FILES=/dev/null NEXTCUEX_ENV_FILE="$work/env" NEXTCUEX_VERSION=0.0.1 NEXTCUEX_PORT=5190 NTFY_PORT=5193 COMPOSE_PROJECT_NAME=$MAIN
 
 compose() { docker compose --progress quiet -f deploy/compose.yaml "$@"; }
 use() { export COMPOSE_PROJECT_NAME=$1 NEXTCUEX_PORT=$2; }
@@ -23,7 +23,7 @@ fail() { echo "失敗：$*" >&2; exit 1; }
 same() { [ "$2" = "$3" ] || fail "$1：預期 $2，實際 $3"; echo "通過：$1"; }
 total() { api /api/tasks | jq .total; }
 # 容器重建後日誌會消失，因此每次重建前先收集。
-save_logs() { compose logs app >> "$work/logs" 2>/dev/null; }
+save_logs() { compose logs >> "$work/logs" 2>/dev/null; }
 # 確認命令失敗，且原因符合預期。
 refuses() {
     if "${@:3}" > "$work/refused" 2>&1; then fail "$1：不應成功"; fi
@@ -32,7 +32,7 @@ refuses() {
 }
 in_volume() { compose run --rm -T --entrypoint sh app -c "$1"; }
 remove_projects() {
-    COMPOSE_PROJECT_NAME=$MAIN compose down -v --remove-orphans
+    COMPOSE_PROFILES=notify COMPOSE_PROJECT_NAME=$MAIN compose down -v --remove-orphans
     COMPOSE_PROJECT_NAME=$RESTORE compose down -v --remove-orphans
 }
 cleanup() {
@@ -47,9 +47,9 @@ remove_projects
 
 step "Compose 設定"
 compose config --quiet
-compose config --format json > "$work/config.json"
+COMPOSE_PROFILES=notify compose config --format json > "$work/config.json"
 same "只發布到 127.0.0.1" 127.0.0.1 "$(jq -r '[.services[].ports[].host_ip] | unique | join(",")' "$work/config.json")"
-same "資料卷隨專案命名且非 external" "${MAIN}_backups,${MAIN}_data" \
+same "資料卷隨專案命名且非 external" "${MAIN}_backups,${MAIN}_data,${MAIN}_ntfy" \
     "$(jq -r '[.volumes[] | if .external then "external" else .name end] | sort | join(",")' "$work/config.json")"
 
 step "乾淨部署"
@@ -140,10 +140,62 @@ grep -q "export.md" "$work/purge" || fail "未列出仍含舊內容的匯出檔"
 if grep -q hunter2 "$work/purge"; then fail "清除過程顯示了機密"; fi
 echo "通過：列出備份與匯出檔，未顯示機密"
 
+step "手機通知"
+same "未設定時不可建立提醒" REMINDERS_DISABLED "$(curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+    http://127.0.0.1:5190/api/reminders -d '{"requestId":"n0","taskId":2,"remindAt":"2099-01-01T08:00:00+08:00"}' | jq -r .code)"
+scripts/setup-notify.sh > "$work/notify" 2>/dev/null
+phone=$(sed -n 's/^ *密碼：//p' "$work/notify")
+save_logs
+export COMPOSE_PROFILES=notify
+compose up -d --wait
+ntfy() { curl -s -m 10 "http://127.0.0.1:5193$1" "${@:2}"; }
+code() { ntfy "$1" -o /dev/null -w '%{http_code}' "${@:2}"; }
+received() { ntfy '/todo/json?poll=1&since=all' -u "phone:$phone" | jq -r '"\(.title)|\(.message)|\(.sequence_id)"'; }
+# 建立數秒後到期的提醒
+remind() { api /api/reminders -d "{\"requestId\":\"$1\",\"taskId\":2,\"remindAt\":\"$(date -u -d "+$2 seconds" +%FT%TZ)\"}" | jq -r .reminder.id; }
+state() { api "/api/reminders?taskId=2" | jq -r --argjson id "$1" '.items[] | select(.id == $id) | .status'; }
+until_state() { for _ in $(seq "$3"); do [ "$(state "$1")" = "$2" ] && break; sleep 1; done; same "$4" "$2" "$(state "$1")"; }
+same "匿名不可訂閱" 403 "$(code '/todo/json?poll=1')"
+same "密碼錯誤不可訂閱" 401 "$(code '/todo/json?poll=1' -u phone:wrong)"
+same "匿名不可發送" 403 "$(code /todo -d x)"
+same "手機帳號不可發送" 403 "$(code /todo -d x -u "phone:$phone")"
+same "手機帳號不可讀其他主題" 403 "$(code '/other/json?poll=1' -u "phone:$phone")"
+first=$(remind n1 3)
+until_state "$first" Sent 30 "到期後送出"
+same "手機收到的內容只有標題" "待辦提醒|更新 NAS 憑證|reminder-$first-v1" "$(received)"
+compose stop ntfy
+second=$(remind n2 2)
+for _ in $(seq 30); do api "/api/reminders?taskId=2" | jq -e '.items[-1].deliveries[0].lastError' >/dev/null && break; sleep 1; done
+same "通知服務停止時記為尚未送出" "Pending 無法連線" "$(api "/api/reminders?taskId=2" | jq -r '.items[-1] | "\(.status) \(.deliveries[0].lastError)"')"
+third=$(remind n3 5)
+save_logs
+compose stop app
+sleep 6
+compose start ntfy
+compose up -d --wait
+until_state "$third" Sent 30 "停機期間到期的提醒重啟後補送"
+until_state "$second" Sent 90 "通知服務恢復後重試成功"
+same "沒有重複通知" "$(printf 'reminder-%s-v1\n' "$first" "$second" "$third")" "$(received | sed 's/.*|//' | sort)"
+
+save_logs
+compose exec -T ntfy sh -c 'rm -f /var/lib/ntfy/cache.db*'
+compose restart ntfy
+for _ in $(seq 30); do [ "$(code /v1/health)" = 200 ] && break; sleep 1; done
+same "清空後不留通知標題" "200 " "$(code '/todo/json?poll=1&since=all' -u "phone:$phone") $(received)"
+compose --profile notify rm -sf ntfy
+same "停用後 ntfy 已移除" "" "$(docker ps -aq --filter "name=$MAIN-ntfy")"
+cp "$work/env" "$work/env.before"
+# 以必定失敗的 docker 取代，確認會說明原因且不動設定檔
+printf '#!/bin/sh\necho 模擬失敗 >&2\nexit 1\n' > "$work/docker" && chmod +x "$work/docker"
+refuses "通知設定失敗時會說明" "設定未完成" env PATH="$work:$PATH" scripts/setup-notify.sh
+same "通知設定失敗時設定檔不變" "$(sha256sum < "$work/env.before")" "$(sha256sum < "$work/env")"
+
 step "日誌不含憑證與待辦內容"
 save_logs
 grep -q 每日備份完成 "$work/logs" || fail "沒有收集到日誌，檢查無效"
-for secret in "$token" hunter2 憑證 "NAS 登入"; do
+ntfy_token=$(sed -n 's/^NextCueX__Ntfy__Token=//p' "$work/env")
+[ -n "$ntfy_token" ] && [ -n "$phone" ] || fail "沒有取得通知憑證，檢查無效"
+for secret in "$token" "$ntfy_token" "$phone" hunter2 憑證 "NAS 登入"; do
     if grep -qF -- "$secret" "$work/logs"; then fail "日誌出現敏感內容"; fi
 done
 echo "通過：日誌檢查"

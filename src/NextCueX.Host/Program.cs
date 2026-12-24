@@ -22,6 +22,7 @@ builder.Services.AddDbContext<NextCueXDbContext>((services, options) =>
 });
 builder.Services.AddScoped<ITaskStore, SqliteTaskStore>();
 builder.Services.AddScoped<TaskService>();
+builder.Services.AddNotifications();
 builder.Services.AddAuthentication(TokenAuthentication.SchemeName)
     .AddScheme<AuthenticationSchemeOptions, TokenAuthentication>(TokenAuthentication.SchemeName, null)
     .AddCloudflareAccess();
@@ -34,6 +35,7 @@ builder.Services.ConfigureHttpJsonOptions(options => TodoJson.Configure(options.
 builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = true);
 
 var app = builder.Build();
+app.Services.GetRequiredService<NotificationOptions>();
 app.Services.GetRequiredService<ClientRegistry>(); // 設定有誤時，在建立資料庫與開始監聽前就停止
 using (var scope = app.Services.CreateScope())
 {
@@ -51,10 +53,13 @@ app.UseRateLimiter(); // 須在驗證之後，才能依客戶端分別計算
 app.UseAuthorization();
 app.MapGet("/health", () => "OK").DisableRateLimiting();
 app.MapTasks();
-app.MapGet("/api/status", (BackupStore backups) =>
+app.MapReminders();
+app.MapGet("/api/status", async (BackupStore backups, NextCueXDbContext db, NotificationOptions notifications, CancellationToken ct) =>
 {
     var (backup, copied) = backups.LastSuccess();
-    return new ServiceStatus(typeof(Program).Assembly.GetName().Version!.ToString(3), backup, copied, backups.Warnings());
+    var warnings = backups.Warnings();
+    return new ServiceStatus(typeof(Program).Assembly.GetName().Version!.ToString(3), backup, copied,
+        notifications.Enabled && await NotificationDispatcher.IsFailingAsync(db, ct) ? [.. warnings, "NOTIFICATION_FAILING"] : warnings);
 }).RequireAuthorization();
 app.MapMcp("/mcp").RequireAuthorization();
 app.Run();
