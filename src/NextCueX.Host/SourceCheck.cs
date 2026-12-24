@@ -6,8 +6,8 @@ public static class SourceCheck
     // 不使用內建的 HostFiltering，因為它回 400 且不檢查 Origin。缺少設定時一律拒絕。
     public static void UseSourceCheck(this WebApplication app)
     {
-        var hosts = Read("NextCueX:AllowedHosts");
-        var origins = Read("NextCueX:AllowedOrigins");
+        var hosts = ReadList(app.Configuration, "NextCueX:AllowedHosts");
+        var origins = ReadList(app.Configuration, "NextCueX:AllowedOrigins");
         app.Use(async (context, next) =>
         {
             var origin = context.Request.Headers.Origin;
@@ -19,10 +19,10 @@ public static class SourceCheck
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             await context.Response.WriteAsJsonAsync(new ErrorBody("SOURCE_NOT_ALLOWED", "Host 或 Origin 不在允許清單。"));
         });
-
-        // 以分號分隔，讓環境變數能一次覆寫整份清單。
-        HashSet<string> Read(string key) => new(
-            (app.Configuration[key] ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
-            StringComparer.OrdinalIgnoreCase);
     }
+
+    // 以分號分隔，讓環境變數能一次覆寫整份清單。
+    internal static HashSet<string> ReadList(IConfiguration configuration, string key) => new(
+        (configuration[key] ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+        StringComparer.OrdinalIgnoreCase);
 }

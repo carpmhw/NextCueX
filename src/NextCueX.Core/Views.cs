@@ -45,6 +45,11 @@ public sealed record EventView(int Id, string Type, string Client, int Version, 
 
 public sealed record EventList(int TaskId, IReadOnlyList<EventView> Events);
 
+public sealed record ChangeView(int TaskId, string Type, string Client, DateTime OccurredAtUtc);
+
+/// <summary>近期異動。Client 為查詢者自己的名稱，供畫面分辨是不是別人改的。</summary>
+public sealed record ChangeList(string Client, IReadOnlyList<ChangeView> Items);
+
 public sealed record SummaryGroup(string Group, string Label, int Count, IReadOnlyList<TaskView> Items);
 
 public sealed record SummaryView(DateOnly From, DateOnly To, DateOnly ServerToday, string ServerTodayWeekday, IReadOnlyList<SummaryGroup> Groups);

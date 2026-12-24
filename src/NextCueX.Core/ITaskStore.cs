@@ -30,6 +30,10 @@ public interface ITaskStore
 {
     Task<TodoTask?> FindAsync(int id, CancellationToken ct);
     Task<IReadOnlyList<TaskEvent>> ListEventsAsync(int taskId, CancellationToken ct);
+
+    /// <summary>列出各待辦的最後一次異動，只含指定時刻之後發生的，依待辦編號排列。</summary>
+    Task<IReadOnlyList<TaskEvent>> ListLatestEventsAsync(DateTime sinceUtc, CancellationToken ct);
+
     Task<IReadOnlyList<TodoTask>> ListOpenAsync(CancellationToken ct);
 
     /// <summary>依期限先後列出，無期限排最後，同序以編號排列。dueAtFrom 與 dueAtBefore 是日期區間對應的 UTC 界線。</summary>

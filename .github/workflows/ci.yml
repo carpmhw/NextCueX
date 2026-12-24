@@ -22,6 +22,7 @@ jobs:
           global-json-file: global.json
       - run: dotnet restore --locked-mode
       - run: dotnet build --configuration Release --no-restore
+      - run: pwsh tests/NextCueX.Tests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
       - run: dotnet test --configuration Release --no-build
 
   # 合併至 main 前才跑，涵蓋乾淨部署、持久化、匯入、還原、回復與清除。只使用假資料與當次產生的 token。

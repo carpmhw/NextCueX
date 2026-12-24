@@ -14,6 +14,12 @@ public sealed class SqliteTaskStore(NextCueXDbContext db) : ITaskStore
     public async Task<IReadOnlyList<TaskEvent>> ListEventsAsync(int taskId, CancellationToken ct) =>
         await db.TaskEvents.AsNoTracking().Where(e => e.TaskId == taskId).OrderBy(e => e.Version).ToListAsync(ct);
 
+    // 由較新的版本是否存在判斷是否為最後一次，沿用待辦與版本的索引。
+    public async Task<IReadOnlyList<TaskEvent>> ListLatestEventsAsync(DateTime sinceUtc, CancellationToken ct) =>
+        await db.TaskEvents.AsNoTracking()
+            .Where(e => e.OccurredAtUtc >= sinceUtc && !db.TaskEvents.Any(later => later.TaskId == e.TaskId && later.Version > e.Version))
+            .OrderBy(e => e.TaskId).ToListAsync(ct);
+
     // 摘要分組規則需要時區換算，因此取回所有未結束事項後在記憶體分組；個人資料量可接受。
     public async Task<IReadOnlyList<TodoTask>> ListOpenAsync(CancellationToken ct) =>
         await db.Tasks.AsNoTracking().Where(t => t.Status != TodoStatus.Done && t.Status != TodoStatus.Cancelled).ToListAsync(ct);

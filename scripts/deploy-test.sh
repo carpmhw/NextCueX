@@ -62,11 +62,24 @@ same "版本" 0.0.1 "$(api /api/status | jq -r .version)"
 step "重建容器後資料仍在"
 api /api/tasks -d '{"requestId":"t1","title":"部署測試：更新憑證","dueDate":"2027-01-01"}' >/dev/null
 api /api/tasks/1/status -d '{"requestId":"t2","expectedVersion":1,"status":"Done"}' >/dev/null
+same "手機頁預設關閉" 404 "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5190/)"
+echo 'NextCueX__AllowedOrigins=http://127.0.0.1:5190' >> "$work/env"
 save_logs
 compose down
 compose up -d --wait
 same "原編號與狀態" "部署測試：更新憑證 Done 2027-01-01 週五" "$(api /api/tasks/1 | jq -r '.task | "\(.title) \(.status) \(.dueDate) \(.dueWeekday)"')"
 same "歷程與來源" "Created:deploy-test,StatusChanged:deploy-test" "$(api /api/tasks/1/events | jq -r '[.events[] | "\(.type):\(.client)"] | join(",")')"
+
+step "手機頁"
+# 寫入使用過時的版本，通過來源檢查時回 409，不會改變資料
+from_origin() { curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -H "Origin: $1" \
+    http://127.0.0.1:5190/api/tasks/1/status -d '{"requestId":"w1","expectedVersion":1,"status":"Todo"}'; }
+for file in / /app.js /app.css /digits.ttf /icon.svg; do
+    same "提供 $file" 200 "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:5190$file")"
+done
+same "其他網址不提供" 404 "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:5190/)"
+same "接受來自手機頁的寫入" 409 "$(from_origin http://127.0.0.1:5190)"
+same "拒絕其他網頁的寫入" 403 "$(from_origin http://localhost:5190)"
 
 step "匯入"
 samples=trials/p0-markdown/samples

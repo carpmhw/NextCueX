@@ -11,7 +11,7 @@ services:
     pull_policy: never
     env_file: ${NEXTCUEX_ENV_FILE:-.env}
     ports:
-      # 預設只有本機可連。通道在另一台主機時才改 NEXTCUEX_BIND，區域網路的裝置也會連得到此埠。
+      # 預設只有本機可連。通道在另一台主機，或使用手機頁時才改 NEXTCUEX_BIND，區域網路的裝置也會連得到此埠。
       - "${NEXTCUEX_BIND:-127.0.0.1}:${NEXTCUEX_PORT:-5180}:5180"
     volumes:
       - data:/data
