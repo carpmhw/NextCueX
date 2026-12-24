@@ -8,9 +8,9 @@ public class SchemaTests
     public void 空資料庫啟動後建立所有資料表()
     {
         using var app = new TestApp();
-        Assert.Equal("RequestRecords,TaskEvents,Tasks", app.Sql<string>(
-            "SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE type='table' AND name IN ('Tasks','TaskEvents','RequestRecords') ORDER BY name)"));
-        Assert.Equal(1, app.Sql<int>("SELECT COUNT(*) FROM __EFMigrationsHistory"));
+        Assert.Equal("Deliveries,Reminders,RequestRecords,TaskEvents,Tasks", app.Sql<string>(
+            "SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE type='table' AND name IN ('Tasks','TaskEvents','RequestRecords','Reminders','Deliveries') ORDER BY name)"));
+        Assert.Equal(2, app.Sql<int>("SELECT COUNT(*) FROM __EFMigrationsHistory"));
         Assert.Equal(1, app.Sql<int>("SELECT \"notnull\" FROM pragma_table_info('TaskEvents') WHERE name='Client'"));
     }
 

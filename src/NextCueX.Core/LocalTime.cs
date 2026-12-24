@@ -19,6 +19,19 @@ public static partial class LocalTime
         return TimeZoneInfo.ConvertTimeToUtc(zone.IsInvalidTime(local) ? local.AddHours(1) : local, zone);
     }
 
+    // 目前時刻與服務時區的日期。截到整秒，讓首次回應與日後讀取的內容一致。
+    public static (DateTime Utc, DateOnly Today) Now(TimeProvider clock)
+    {
+        var utc = clock.GetUtcNow().UtcDateTime;
+        utc = utc.AddTicks(-(utc.Ticks % TimeSpan.TicksPerSecond));
+        return (utc, DateIn(utc, Default));
+    }
+
+    // 將服務時區的起訖日換成 UTC 界線，迄日當天包含在內。
+    public static (DateTime? From, DateTime? Before) RangeUtc(DateOnly? from, DateOnly? to, string fromField = "from", string toField = "to") =>
+        (CheckRange(from, fromField) is { } start ? StartOfDayUtc(start, Default) : null,
+            CheckRange(to, toField) is { } end ? StartOfDayUtc(end.AddDays(1), Default) : null);
+
     // 固定中文星期，不依主機語系，讓使用者與 AI 核對日期時看到一致的寫法。
     public static string Weekday(DateOnly date) => "週" + "日一二三四五六"[(int)date.DayOfWeek];
 

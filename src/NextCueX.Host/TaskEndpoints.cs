@@ -14,7 +14,7 @@ public static class TaskEndpoints
 
         read.MapGet("/tasks", (TaskService tasks, CancellationToken ct, string? q, string? project, string[]? status,
             string? dueFrom, string? dueTo, int page = 1, int pageSize = 50) =>
-            tasks.SearchAsync(new(q, project, status?.Select(ParseStatus).ToArray(),
+            tasks.SearchAsync(new(q, project, status?.Select(s => ParseName<TodoStatus>(s, "status")).ToArray(),
                 ParseDate(dueFrom, "dueFrom"), ParseDate(dueTo, "dueTo"), page, pageSize), ct));
         read.MapGet("/tasks/{id:int}", (int id, TaskService tasks, CancellationToken ct) => tasks.GetAsync(id, ct));
         read.MapGet("/tasks/{id:int}/events", (int id, TaskService tasks, CancellationToken ct) => tasks.GetEventsAsync(id, ct));
@@ -38,11 +38,11 @@ public static class TaskEndpoints
     }
 
     // 只接受列舉名稱。Enum.TryParse 會接受任意數字，因此另外比對名稱。
-    static TodoStatus ParseStatus(string text) =>
-        Enum.GetNames<TodoStatus>().Contains(text) ? Enum.Parse<TodoStatus>(text) : throw TodoException.Invalid("status 不是有效的狀態。");
+    internal static T ParseName<T>(string text, string field) where T : struct, Enum =>
+        Enum.GetNames<T>().Contains(text) ? Enum.Parse<T>(text) : throw TodoException.Invalid($"{field} 不是有效的狀態。");
 
     // 只接受 yyyy-MM-dd，避免依主機語系解讀成其他日期。
-    static DateOnly? ParseDate(string? text, string field) =>
+    internal static DateOnly? ParseDate(string? text, string field) =>
         text is null ? null
         : DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ? date
         : throw TodoException.Invalid($"{field} 須為 yyyy-MM-dd。");

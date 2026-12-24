@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace NextCueX.Core;
@@ -109,7 +108,7 @@ public sealed class TaskService(ITaskStore store, TimeProvider clock)
     // 提供換算日期的基準與新的請求識別碼。週一為一週起點，凌晨仍依日曆日計算。
     public TimeContext GetContext()
     {
-        var (now, today) = Now();
+        var (now, today) = LocalTime.Now(clock);
         var monday = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
         return new(TimeZoneInfo.ConvertTime(new DateTimeOffset(now), LocalTime.Default), LocalTime.Default.Id, today, LocalTime.Weekday(today),
             new(monday, monday.AddDays(6)), new(monday.AddDays(7), monday.AddDays(13)), Guid.NewGuid().ToString());
@@ -119,7 +118,7 @@ public sealed class TaskService(ITaskStore store, TimeProvider clock)
     public async Task<TaskResult> GetAsync(int id, CancellationToken ct)
     {
         var task = await store.FindAsync(id, ct) ?? throw NotFound(id);
-        var (now, today) = Now();
+        var (now, today) = LocalTime.Now(clock);
         return new(TaskView.From(task, now), today, LocalTime.Weekday(today));
     }
 
@@ -141,19 +140,17 @@ public sealed class TaskService(ITaskStore store, TimeProvider clock)
             throw TodoException.Invalid("q 不可包含 NUL 字元。");
         if (query.DueFrom > query.DueTo)
             throw TodoException.Invalid("dueFrom 不可晚於 dueTo。");
-        var from = LocalTime.CheckRange(query.DueFrom, "dueFrom");
-        var to = LocalTime.CheckRange(query.DueTo, "dueTo");
+        var (from, before) = LocalTime.RangeUtc(query.DueFrom, query.DueTo, "dueFrom", "dueTo");
         var (items, total) = await store.SearchAsync(query with { Keyword = Blank(query.Keyword), Project = Blank(query.Project) },
-            from is { } f ? LocalTime.StartOfDayUtc(f, LocalTime.Default) : null,
-            to is { } t ? LocalTime.StartOfDayUtc(t.AddDays(1), LocalTime.Default) : null, ct);
-        var (now, today) = Now();
+            from, before, ct);
+        var (now, today) = LocalTime.Now(clock);
         return new([.. items.Select(i => TaskView.From(i, now))], total, query.Page, query.PageSize, today, LocalTime.Weekday(today));
     }
 
     // 產生日或週摘要。每筆只歸入第一個符合的分組，避免重複計數。
     public async Task<SummaryView> SummarizeAsync(DateOnly? date, SummaryRange range, CancellationToken ct)
     {
-        var (now, today) = Now();
+        var (now, today) = LocalTime.Now(clock);
         var from = LocalTime.CheckRange(date, "date") ?? today;
         var to = range == SummaryRange.Week ? from.AddDays((7 - (int)from.DayOfWeek) % 7) : from;
         // 查詢未來日期時，以該日開始的時刻判斷逾期，否則今天到該日之間到期的事項會無組可歸。
@@ -192,37 +189,29 @@ public sealed class TaskService(ITaskStore store, TimeProvider clock)
         })]);
     }
 
-    // 所有寫入的共同流程：先處理重送，再執行異動，最後將待辦、事件與請求結果一起提交。
-    // 重送必須早於版本檢查，否則成功後的重試會變成版本衝突。
-    async Task<WriteResult> WriteAsync(string? requestId, string operation, int? targetId, object content, string client,
+    // 待辦寫入的共同流程：套用異動、更新版本，並產生歷程。
+    Task<WriteResult> WriteAsync(string? requestId, string operation, int? targetId, object content, string client,
         Func<IWriteSession, DateTime, Task<(TodoTask Task, string Event, Dictionary<string, string?> Before, IReadOnlyList<int> Duplicates)>> apply,
-        CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(requestId) || requestId.Length > 200)
-            throw TodoException.Invalid("requestId 為必填，最多 200 字元。");
-        var hash = Convert.ToHexString(SHA256.HashData(
-            JsonSerializer.SerializeToUtf8Bytes(new { operation, targetId, content }, TodoJson.Options)));
-
-        await using var session = await store.BeginWriteAsync(ct);
-        if (await session.FindRequestAsync(requestId, ct) is { } previous)
+        CancellationToken ct) =>
+        store.WriteOnceAsync(clock, requestId, operation, targetId, content, async (session, now, today) =>
         {
-            return previous.ContentHash == hash
-                ? JsonSerializer.Deserialize<WriteResult>(previous.ResponseJson, TodoJson.Options)!
-                : throw new TodoException(TodoErrorKind.Conflict, "REQUEST_ID_REUSED", "此 requestId 已用於不同內容的請求。");
-        }
+            var (task, eventType, before, duplicates) = await apply(session, now);
+            task.Touch(now);
+            await session.SaveTaskAsync(task, ct);
 
-        var (now, today) = Now();
-        var (task, eventType, before, duplicates) = await apply(session, now);
-        task.Touch(now);
-        await session.SaveTaskAsync(task, ct);
+            // 結束後不該再響，重開也不恢復。結果未知的提醒可能已送達，保留原狀態，只停止重試。
+            var stopped = task.IsClosed ? await session.ListPendingRemindersAsync(task.Id, ct) : [];
+            foreach (var reminder in stopped)
+                reminder.Cancel(now);
+            foreach (var delivery in task.IsClosed ? await session.ListOpenDeliveriesAsync(task.Id, ct) : [])
+                delivery.Stop();
 
-        var after = Snapshot(task);
-        var changes = after.Where(f => f.Value != before.GetValueOrDefault(f.Key))
-            .ToDictionary(f => f.Key, f => new FieldChange(before.GetValueOrDefault(f.Key), f.Value));
-        var result = new WriteResult(TaskView.From(task, now), today, LocalTime.Weekday(today), duplicates,
-            task.IsOverdueAt(now) ? ["DUE_IN_PAST"] : []);
-        await session.CommitAsync(
-            new TaskEvent
+            var after = Snapshot(task);
+            var changes = after.Where(f => f.Value != before.GetValueOrDefault(f.Key))
+                .ToDictionary(f => f.Key, f => new FieldChange(before.GetValueOrDefault(f.Key), f.Value));
+            var result = new WriteResult(TaskView.From(task, now), today, LocalTime.Weekday(today), duplicates,
+                task.IsOverdueAt(now) ? ["DUE_IN_PAST"] : [], stopped.Count > 0 ? [.. stopped.Select(r => r.Id)] : null);
+            return (result, new TaskEvent
             {
                 TaskId = task.Id,
                 Type = eventType,
@@ -230,16 +219,8 @@ public sealed class TaskService(ITaskStore store, TimeProvider clock)
                 Version = task.Version,
                 OccurredAtUtc = now,
                 ChangesJson = JsonSerializer.Serialize(changes, TodoJson.Options),
-            },
-            new RequestRecord
-            {
-                RequestId = requestId,
-                ContentHash = hash,
-                ResponseJson = JsonSerializer.Serialize(result, TodoJson.Options),
-                CreatedAtUtc = now,
-            }, ct);
-        return result;
-    }
+            });
+        }, ct);
 
     // 取得要修改的待辦並比對版本。
     static async Task<TodoTask> FindForUpdateAsync(IWriteSession session, int id, int? expectedVersion, CancellationToken ct)
@@ -250,14 +231,6 @@ public sealed class TaskService(ITaskStore store, TimeProvider clock)
         return task.Version == expectedVersion
             ? task
             : throw new TodoException(TodoErrorKind.Conflict, "VERSION_CONFLICT", $"目前版本為 {task.Version}，請重新讀取後再修改。");
-    }
-
-    // 目前時刻與服務時區的日期。截到整秒，讓首次回應與日後讀取的內容一致。
-    (DateTime Utc, DateOnly Today) Now()
-    {
-        var utc = clock.GetUtcNow().UtcDateTime;
-        utc = utc.AddTicks(-(utc.Ticks % TimeSpan.TicksPerSecond));
-        return (utc, LocalTime.DateIn(utc, LocalTime.Default));
     }
 
     // 驗證並設定期限。
@@ -315,5 +288,5 @@ public sealed class TaskService(ITaskStore store, TimeProvider clock)
     static string? Utc(DateTime? value) => value?.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
 
     // 查無待辦的錯誤，讀取與寫入共用同一代碼。
-    static TodoException NotFound(int id) => new(TodoErrorKind.NotFound, "TASK_NOT_FOUND", $"找不到編號 {id} 的待辦。");
+    public static TodoException NotFound(int id) => new(TodoErrorKind.NotFound, "TASK_NOT_FOUND", $"找不到編號 {id} 的待辦。");
 }

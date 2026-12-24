@@ -9,6 +9,8 @@ public sealed class NextCueXDbContext(DbContextOptions<NextCueXDbContext> option
 {
     public DbSet<TodoTask> Tasks => Set<TodoTask>();
     public DbSet<TaskEvent> TaskEvents => Set<TaskEvent>();
+    public DbSet<Reminder> Reminders => Set<Reminder>();
+    public DbSet<Delivery> Deliveries => Set<Delivery>();
     public DbSet<RequestRecord> RequestRecords => Set<RequestRecord>();
 
     // 列舉以文字儲存，日後調整列舉順序不會改變既有資料的意義。
@@ -17,6 +19,9 @@ public sealed class NextCueXDbContext(DbContextOptions<NextCueXDbContext> option
         configuration.Properties<DateTime>().HaveConversion<UtcConverter>();
         configuration.Properties<TodoStatus>().HaveConversion<string>();
         configuration.Properties<TodoPriority>().HaveConversion<string>();
+        configuration.Properties<ReminderStatus>().HaveConversion<string>();
+        configuration.Properties<DeliveryKind>().HaveConversion<string>();
+        configuration.Properties<DeliveryStatus>().HaveConversion<string>();
     }
 
     // 定義鍵、唯一性與查詢索引。欄位間的規則由 Core 負責，不在此重複。
@@ -31,6 +36,17 @@ public sealed class NextCueXDbContext(DbContextOptions<NextCueXDbContext> option
         {
             taskEvent.HasOne<TodoTask>().WithMany().HasForeignKey(e => e.TaskId).OnDelete(DeleteBehavior.Restrict);
             taskEvent.HasIndex(e => new { e.TaskId, e.Version }).IsUnique();
+        });
+        model.Entity<Reminder>(reminder =>
+        {
+            reminder.HasOne<TodoTask>().WithMany().HasForeignKey(r => r.TaskId).OnDelete(DeleteBehavior.Restrict);
+            reminder.HasIndex(r => new { r.Status, r.RemindAtUtc });
+        });
+        model.Entity<Delivery>(delivery =>
+        {
+            delivery.HasOne<Reminder>().WithMany().HasForeignKey(d => d.ReminderId).OnDelete(DeleteBehavior.Restrict);
+            delivery.HasIndex(d => d.Key).IsUnique();
+            delivery.HasIndex(d => d.NextAttemptAtUtc);
         });
         model.Entity<RequestRecord>().HasKey(r => r.RequestId);
     }

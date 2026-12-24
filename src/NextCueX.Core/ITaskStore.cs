@@ -24,6 +24,8 @@ public sealed class RequestRecord
     public required DateTime CreatedAtUtc { get; init; }
 }
 
+public sealed record ReminderRecord(Reminder Reminder, string TaskTitle, IReadOnlyList<Delivery> Deliveries);
+
 public interface ITaskStore
 {
     Task<TodoTask?> FindAsync(int id, CancellationToken ct);
@@ -32,6 +34,16 @@ public interface ITaskStore
 
     /// <summary>依期限先後列出，無期限排最後，同序以編號排列。dueAtFrom 與 dueAtBefore 是日期區間對應的 UTC 界線。</summary>
     Task<(IReadOnlyList<TodoTask> Items, int Total)> SearchAsync(TaskQuery query, DateTime? dueAtFrom, DateTime? dueAtBefore, CancellationToken ct);
+
+    /// <summary>依提醒時間列出，附上各自的投遞紀錄。界線為提醒時間的 UTC。</summary>
+    Task<(IReadOnlyList<ReminderRecord> Items, int Total)> SearchRemindersAsync(ReminderQuery query, DateTime? from, DateTime? before, CancellationToken ct);
+
+    /// <summary>列出有提醒原話、但從未設定過提醒的未結束待辦。</summary>
+    Task<IReadOnlyList<TodoTask>> ListUnscheduledHintsAsync(CancellationToken ct);
+
+    /// <summary>列出投遞紀錄，由新到舊。</summary>
+    Task<IReadOnlyList<Delivery>> ListDeliveriesAsync(
+        IReadOnlyList<DeliveryStatus>? statuses, DateTime? from, DateTime? before, int limit, CancellationToken ct);
 
     /// <summary>開始寫入並取得寫入鎖。鎖定後才讀取，因此版本與請求識別碼的檢查不會被其他寫入插隊。</summary>
     Task<IWriteSession> BeginWriteAsync(CancellationToken ct);
@@ -47,5 +59,15 @@ public interface IWriteSession : IAsyncDisposable
     /// <summary>寫入待辦以取得編號，仍在交易內。</summary>
     Task SaveTaskAsync(TodoTask task, CancellationToken ct);
 
-    Task CommitAsync(TaskEvent taskEvent, RequestRecord request, CancellationToken ct);
+    Task<Reminder?> FindReminderAsync(int id, CancellationToken ct);
+    Task<IReadOnlyList<Reminder>> ListPendingRemindersAsync(int taskId, CancellationToken ct);
+
+    /// <summary>列出待辦仍會嘗試送出的投遞，包含正在送出的。</summary>
+    Task<IReadOnlyList<Delivery>> ListOpenDeliveriesAsync(int taskId, CancellationToken ct);
+
+    /// <summary>寫入提醒以取得編號，仍在交易內。</summary>
+    Task SaveReminderAsync(Reminder reminder, CancellationToken ct);
+
+    /// <summary>一併寫入已追蹤的異動後提交。提醒的異動由投遞紀錄追查，不產生待辦歷程。</summary>
+    Task CommitAsync(TaskEvent? taskEvent, RequestRecord request, CancellationToken ct);
 }
