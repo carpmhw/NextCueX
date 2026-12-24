@@ -49,5 +49,7 @@ openspec
 docs
 .agents/
 
-# 對話評測的逐字紀錄，只保存在本機；成績摘要仍納入版控
-evals/runs/
+# 試用紀錄與對話評測的成績、逐字紀錄只保存在本機，版控只留評測腳本
+/trials/
+/evals/*
+!/evals/*.py

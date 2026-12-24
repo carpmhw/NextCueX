@@ -4,7 +4,7 @@ using NextCueX.Core;
 
 namespace NextCueX.Infrastructure;
 
-/// <summary>解析 P0 試用的 TODO.md。規則與 trials/p0-markdown/check_todo.py 相同，另外檢查服務本身的限制。</summary>
+/// <summary>解析 TODO.md，格式見 README「由 TODO.md 匯入」，另外檢查服務本身的限制。</summary>
 public static partial class MarkdownTodo
 {
     static readonly HashSet<string> Fields =
