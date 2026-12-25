@@ -1,0 +1,56 @@
+export const $ = selector => document.querySelector(selector);
+export const STATUS = { Inbox: '收件匣', Todo: '待辦', InProgress: '進行中', Waiting: '等待中', Someday: '以後再說', Done: '已完成', Cancelled: '已取消' };
+export const PRIORITY = { Low: '低', Normal: '一般', High: '重要' };
+export const FIELDS = { title: '標題', dueDate: '期限', dueTime: '時刻', reviewDate: '回顧日', status: '狀態', project: '專案', priority: '優先級', notes: '備註' };
+const CLIENTS = { chatgpt: 'ChatGPT', 'claude-code': 'Claude Code', system: '匯入工具' };
+
+// 建立元素。內容一律以文字節點放入，待辦文字不會被當成 HTML。
+export function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+    else if (value === true) node.setAttribute(key, '');
+    else if (value !== false && value != null) node.setAttribute(key, value);
+  }
+  node.append(...children.flat().filter(child => child != null && child !== false));
+  return node;
+}
+
+// 已結束的事項不列入未完成，也只能先重開為待辦。
+export const isClosed = task => task.status === 'Done' || task.status === 'Cancelled';
+// 將設定中的客戶端名稱換成使用者認得的說法。me 為目前登入的客戶端。
+export const clientName = (client, me) => client === me ? '這支手機' : CLIENTS[client] ?? client;
+// 以 UTC 解讀純日期，避免手機時區讓星期差一天。
+export const weekday = date => '日一二三四五六'[new Date(date).getUTCDay()];
+
+// 日期附上星期，非今年才寫年份。今天由呼叫端傳入，跨日後才不會沿用舊的日期。
+export function fullDate(date, today) {
+  const [year, month, day] = date.split('-').map(Number);
+  return `${year === Number(today.slice(0, 4)) ? '' : `${year}/`}${month}/${day}（${weekday(date)}）`;
+}
+
+// 清單上的日期，近期改用較容易判讀的說法。
+export function nearDate(date, today) {
+  const gap = (new Date(date) - new Date(today)) / 864e5;
+  return { '-1': '昨天', 0: '今天', 1: '明天', 2: '後天' }[gap] ?? fullDate(date, today);
+}
+
+// 將 UTC 時刻寫成台北時間。
+export const localTime = utc => new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(utc));
+
+// 結束待辦會一併停用提醒，須告知使用者。
+export const reminderNote = result => result.cancelledReminders ? `，${result.cancelledReminders.length} 個提醒已停用` : '';
+
+const box = $('#toast');
+
+// 顯示短訊息，可附一個動作。重複呼叫時以最新的為準。
+export function toast(text, action, run) {
+  clearTimeout(toast.timer);
+  box.replaceChildren(el('span', {}, text));
+  if (action) box.append(el('button', { type: 'button', onclick: () => { box.hidePopover(); run(); } }, action));
+  // 編輯畫面開啟時，畫面以外的按鈕都無法點擊，因此移入其中。
+  const sheet = $('#sheet');
+  (sheet.open ? sheet : document.body).append(box);
+  box.showPopover();
+  toast.timer = setTimeout(() => box.hidePopover(), action ? 7000 : 4000);
+}

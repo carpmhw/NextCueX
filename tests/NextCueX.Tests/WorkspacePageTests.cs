@@ -51,6 +51,28 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
         }
     }
 
+    [Fact]
+    public async Task 重新整理後載入全部模組_日期與提示正常且沒有錯誤()
+    {
+        await _app.Add("明天到期", new { dueDate = "2026-12-23" });
+        var page = await Login(320);
+        page.Console += (_, message) => { if (message.Type == "error") _errors.Add(message.Text); };
+        var loaded = new List<string>();
+        page.Response += (_, response) =>
+        {
+            if (response.Request.ResourceType == "script")
+                loaded.Add(new Uri(response.Url).AbsolutePath);
+        };
+        await page.ReloadAsync();
+        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "12/22（二）" })).ToBeVisibleAsync();
+        Assert.Equal(WorkspaceTests.Scripts.Order(), loaded.Order());
+        await Tab(page, "收件匣").ClickAsync();
+        await Expect(Row(page, 1)).ToContainTextAsync("明天");
+        await Button(page, "完成「明天到期」").ClickAsync();
+        await Expect(page.GetByRole(AriaRole.Status)).ToContainTextAsync("已完成「明天到期」");
+        Assert.Empty(_errors);
+    }
+
     /// <summary>開啟頁面，時鐘與服務一致。</summary>
     async Task<IPage> Open(int width = 390)
     {
