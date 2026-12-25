@@ -5,7 +5,8 @@ namespace NextCueX.Tests;
 /// <summary>手機頁的開放條件與所需的唯讀資料。畫面操作由 WorkspacePageTests 以瀏覽器驗證。</summary>
 public class WorkspaceTests
 {
-    static readonly string[] Files = ["/", "/index.html", "/app.js", "/app.css", "/digits.ttf", "/icon.svg"];
+    static readonly string[] Files = ["/", "/index.html", "/app.js", "/app.css", "/digits.ttf",
+        "/icon.svg", "/icon-dark.svg", "/apple-touch-icon.png", "/icon-192.png"];
 
     [Fact]
     public async Task 未設定允許來源時不提供手機頁()

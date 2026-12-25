@@ -3,6 +3,8 @@
 !global.json
 !Directory.Build.props
 !src
+!brand/chatgpt/icon.png
+!brand/chatgpt/icon-dark.png
 **/bin
 **/obj
 **/data

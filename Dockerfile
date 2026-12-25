@@ -8,6 +8,7 @@ COPY src/NextCueX.Infrastructure/*.csproj src/NextCueX.Infrastructure/packages.l
 COPY src/NextCueX.Host/*.csproj src/NextCueX.Host/packages.lock.json src/NextCueX.Host/
 RUN dotnet restore src/NextCueX.Host --locked-mode
 COPY src/ src/
+COPY brand/chatgpt/icon.png brand/chatgpt/icon-dark.png brand/chatgpt/
 ARG VERSION=0.0.0
 RUN dotnet publish src/NextCueX.Host --configuration Release --no-restore -p:Version=$VERSION --output /app
 

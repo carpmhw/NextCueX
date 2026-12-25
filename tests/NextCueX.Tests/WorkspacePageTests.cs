@@ -33,6 +33,24 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
 
     public void Dispose() => _app.Dispose();
 
+    [Fact]
+    public async Task 品牌圖示隨系統配色切換且提供手機捷徑()
+    {
+        var page = await Open(320);
+        await Expect(page.Locator("link[rel=apple-touch-icon]")).ToHaveAttributeAsync("href", "apple-touch-icon.png");
+        await Expect(page.Locator("link[rel=icon][sizes='192x192']")).ToHaveAttributeAsync("href", "icon-192.png");
+        foreach (var (scheme, file) in new[] { (ColorScheme.Light, "icon.svg"), (ColorScheme.Dark, "icon-dark.svg") })
+        {
+            await page.EmulateMediaAsync(new() { ColorScheme = scheme });
+            await page.WaitForFunctionAsync("""
+                file => {
+                    const logo = document.querySelector('#login img');
+                    return logo?.naturalWidth > 0 && logo.currentSrc.endsWith('/' + file);
+                }
+                """, file);
+        }
+    }
+
     /// <summary>開啟頁面，時鐘與服務一致。</summary>
     async Task<IPage> Open(int width = 390)
     {

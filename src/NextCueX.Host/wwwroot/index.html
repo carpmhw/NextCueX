@@ -4,13 +4,23 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="color-scheme" content="light dark">
-<title>待辦</title>
-<link rel="icon" href="icon.svg" type="image/svg+xml">
+<title>NextCueX｜待辦</title>
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+<link rel="icon" sizes="192x192" href="icon-192.png" type="image/png">
+<link rel="icon" sizes="any" href="icon.svg" type="image/svg+xml">
+<link rel="icon" sizes="any" href="icon-dark.svg" type="image/svg+xml" media="(prefers-color-scheme: dark)">
 <link rel="stylesheet" href="app.css">
 <script src="app.js" defer></script>
 </head>
 <body>
 <form id="login" hidden>
+  <div class="brand" translate="no">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="icon-dark.svg">
+      <img src="icon.svg" width="40" height="40" alt="">
+    </picture>
+    NextCueX
+  </div>
   <h1>連接你的待辦</h1>
   <p>輸入這支手機專用的 token。只需要輸入一次，會保存在這個瀏覽器。</p>
   <label for="token">Token</label>
