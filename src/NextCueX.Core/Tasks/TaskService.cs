@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace NextCueX.Core;
 
 /// <summary>待辦的所有命令與查詢。REST 與後續的 MCP 都直接呼叫，規則不可寫在外層。</summary>
-public sealed class TaskService(ITaskStore store, TimeProvider clock)
+public sealed partial class TaskService(ITaskStore store, TimeProvider clock)
 {
     static readonly string[] Clearable = ["due", "reviewDate", "dateHint", "remindHint", "notes", "project"];
 
@@ -103,97 +103,6 @@ public sealed class TaskService(ITaskStore store, TimeProvider clock)
             task.SetStatus(status, now);
             return (task, "StatusChanged", before, []);
         }, ct);
-    }
-
-    // 提供換算日期的基準與新的請求識別碼。週一為一週起點，凌晨仍依日曆日計算。
-    public TimeContext GetContext()
-    {
-        var (now, today) = LocalTime.Now(clock);
-        var monday = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
-        return new(TimeZoneInfo.ConvertTime(new DateTimeOffset(now), LocalTime.Default), LocalTime.Default.Id, today, LocalTime.Weekday(today),
-            new(monday, monday.AddDays(6)), new(monday.AddDays(7), monday.AddDays(13)), Guid.NewGuid().ToString());
-    }
-
-    // 讀取單筆，並附上目前版本供後續修改使用。
-    public async Task<TaskResult> GetAsync(int id, CancellationToken ct)
-    {
-        var task = await store.FindAsync(id, ct) ?? throw NotFound(id);
-        var (now, today) = LocalTime.Now(clock);
-        return new(TaskView.From(task, now), today, LocalTime.Weekday(today));
-    }
-
-    // 列出單筆待辦的完整歷程，由舊到新。
-    public async Task<EventList> GetEventsAsync(int id, CancellationToken ct)
-    {
-        _ = await store.FindAsync(id, ct) ?? throw NotFound(id);
-        var events = await store.ListEventsAsync(id, ct);
-        return new(id, [.. events.Select(e => new EventView(e.Id, e.Type, e.Client, e.Version, e.OccurredAtUtc,
-            JsonSerializer.Deserialize<Dictionary<string, FieldChange>>(e.ChangesJson, TodoJson.Options)!))]);
-    }
-
-    // 列出一天內各待辦最後由誰異動。獨立於清單與摘要，不改變 AI 工具共用的回應內容。
-    public async Task<ChangeList> GetChangesAsync(string client, CancellationToken ct)
-    {
-        var events = await store.ListLatestEventsAsync(LocalTime.Now(clock).Utc.AddDays(-1), ct);
-        return new(client, [.. events.Select(e => new ChangeView(e.TaskId, e.Type, e.Client, e.OccurredAtUtc))]);
-    }
-
-    // 篩選並分頁。期限區間以服務時區的日期解讀。
-    public async Task<TaskPage> SearchAsync(TaskQuery query, CancellationToken ct)
-    {
-        if (query.Page is < 1 or > 1_000_000 || query.PageSize is < 1 or > 100)
-            throw TodoException.Invalid("page 須為 1 至 1000000，pageSize 須為 1 至 100。");
-        if (query.Keyword?.Contains('\0') == true)
-            throw TodoException.Invalid("q 不可包含 NUL 字元。");
-        if (query.DueFrom > query.DueTo)
-            throw TodoException.Invalid("dueFrom 不可晚於 dueTo。");
-        var (from, before) = LocalTime.RangeUtc(query.DueFrom, query.DueTo, "dueFrom", "dueTo");
-        var (items, total) = await store.SearchAsync(query with { Keyword = Blank(query.Keyword), Project = Blank(query.Project) },
-            from, before, ct);
-        var (now, today) = LocalTime.Now(clock);
-        return new([.. items.Select(i => TaskView.From(i, now))], total, query.Page, query.PageSize, today, LocalTime.Weekday(today));
-    }
-
-    // 產生日或週摘要。每筆只歸入第一個符合的分組，避免重複計數。
-    public async Task<SummaryView> SummarizeAsync(DateOnly? date, SummaryRange range, CancellationToken ct)
-    {
-        var (now, today) = LocalTime.Now(clock);
-        var from = LocalTime.CheckRange(date, "date") ?? today;
-        var to = range == SummaryRange.Week ? from.AddDays((7 - (int)from.DayOfWeek) % 7) : from;
-        // 查詢未來日期時，以該日開始的時刻判斷逾期，否則今天到該日之間到期的事項會無組可歸。
-        var asOf = from > today ? LocalTime.StartOfDayUtc(from, LocalTime.Default) : now;
-
-        // 回傳分組索引，不列入摘要者為 null。
-        int? GroupOf(TodoTask task)
-        {
-            var dueDay = task.DueDate ?? (task.DueAtUtc is { } at ? LocalTime.DateIn(at, LocalTime.Default) : null);
-            if (dueDay > to)
-                return null;
-            if (task.Status == TodoStatus.Waiting)
-                return 0;
-            if (task.IsOverdueAt(asOf))
-                return 1;
-            if (dueDay is not null)
-                return 2;
-            if (task.Status == TodoStatus.InProgress)
-                return 3;
-            if (task.ReviewDate <= to)
-                return 4;
-            return task.Status is TodoStatus.Inbox or TodoStatus.Todo && task.ReviewDate is null ? 5 : null;
-        }
-
-        var tasks = (await store.ListOpenAsync(ct)).ToLookup(GroupOf);
-        (string Key, string Label)[] groups =
-            [("waiting", "等待中"), ("overdue", "逾期"), ("dueInPeriod", "期間內到期"), ("inProgress", "進行中"), ("review", "待回顧"), ("noDue", "無期限")];
-        return new(from, to, today, LocalTime.Weekday(today), [.. groups.Select((group, index) =>
-        {
-            var items = tasks[index]
-                .OrderByDescending(t => t.Priority)
-                .ThenBy(t => t.DueOrderUtc ?? DateTime.MaxValue)
-                .ThenBy(t => t.Id)
-                .Select(t => TaskView.From(t, asOf)).ToArray();
-            return new SummaryGroup(group.Key, group.Label, items.Length, items);
-        })]);
     }
 
     // 待辦寫入的共同流程：套用異動、更新版本，並產生歷程。

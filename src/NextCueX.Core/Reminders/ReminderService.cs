@@ -3,13 +3,6 @@ namespace NextCueX.Core;
 /// <summary>通知功能的開關。未設定通知管道時不可建立提醒，避免使用者以為會收到。</summary>
 public sealed record NotificationOptions(bool Enabled, bool DailySummary = false, bool WeeklySummary = false);
 
-public sealed record CreateReminder(string? RequestId, int? TaskId, string? RemindAt);
-
-public sealed record UpdateReminder(string? RequestId, int? ExpectedVersion, string? RemindAt = null, bool? Cancel = null);
-
-public sealed record ReminderQuery(
-    int? TaskId = null, IReadOnlyList<ReminderStatus>? Statuses = null, DateOnly? From = null, DateOnly? To = null, int Page = 1, int PageSize = 50);
-
 /// <summary>提醒的命令與查詢，REST 與 MCP 共用。實際送出由背景排程負責。</summary>
 public sealed class ReminderService(ITaskStore store, NotificationOptions options, TimeProvider clock)
 {

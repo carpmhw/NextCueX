@@ -1,31 +1,5 @@
 namespace NextCueX.Core;
 
-/// <summary>一次成功異動的歷程。Client 為造成異動的客戶端名稱，不含任何 token 資訊。</summary>
-public sealed class TaskEvent
-{
-    /// <summary>保留給匯入等非 token 操作的名稱，客戶端不可冒用。</summary>
-    public const string SystemClient = "system";
-
-    public int Id { get; init; }
-    public required int TaskId { get; init; }
-    public required string Type { get; init; }
-    public required string Client { get; init; }
-    public required int Version { get; init; }
-    public required DateTime OccurredAtUtc { get; init; }
-    public required string ChangesJson { get; init; }
-}
-
-/// <summary>已成功的寫入請求。目前不清理，因此符合至少保留 30 天；未成功的請求不記錄，可用原識別碼重試。</summary>
-public sealed class RequestRecord
-{
-    public required string RequestId { get; init; }
-    public required string ContentHash { get; init; }
-    public required string ResponseJson { get; init; }
-    public required DateTime CreatedAtUtc { get; init; }
-}
-
-public sealed record ReminderRecord(Reminder Reminder, string TaskTitle, IReadOnlyList<Delivery> Deliveries);
-
 public interface ITaskStore
 {
     Task<TodoTask?> FindAsync(int id, CancellationToken ct);
