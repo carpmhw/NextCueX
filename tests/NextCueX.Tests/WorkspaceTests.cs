@@ -5,7 +5,9 @@ namespace NextCueX.Tests;
 /// <summary>手機頁的開放條件與所需的唯讀資料。畫面操作由 WorkspacePageTests 以瀏覽器驗證。</summary>
 public class WorkspaceTests
 {
-    static readonly string[] Files = ["/", "/index.html", "/app.js", "/app.css", "/digits.ttf",
+    // 頁面使用的指令碼。瀏覽器案例會核對實際載入的檔案與此一致，新增模組時才不會漏驗。
+    internal static readonly string[] Scripts = ["/app.js", "/js/api.js", "/js/ui.js", "/js/tasks.js", "/js/editor.js", "/js/conflict.js"];
+    static readonly string[] Files = ["/", "/index.html", .. Scripts, "/app.css", "/digits.ttf",
         "/icon.svg", "/icon-dark.svg", "/apple-touch-icon.png", "/icon-192.png"];
 
     [Fact]
@@ -24,9 +26,13 @@ public class WorkspaceTests
         foreach (var file in Files)
         {
             var response = await app.WithToken(null).GetAsync(file);
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.True(response.StatusCode == HttpStatusCode.OK, $"{file} 回 {(int)response.StatusCode}");
             Assert.Equal("no-cache", response.Headers.CacheControl?.ToString());
             Assert.StartsWith("default-src 'none'", response.Headers.GetValues("Content-Security-Policy").Single());
+            Assert.Equal("nosniff", response.Headers.GetValues("X-Content-Type-Options").Single());
+            // 類型不符時，瀏覽器會拒絕執行模組。
+            if (Scripts.Contains(file))
+                Assert.Equal("text/javascript", response.Content.Headers.ContentType?.MediaType);
 
             using var remote = new HttpRequestMessage(HttpMethod.Get, file) { Headers = { Host = "todo.example" } };
             Assert.Equal(HttpStatusCode.NotFound, (await app.WithToken(null).SendAsync(remote)).StatusCode);
