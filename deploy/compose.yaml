@@ -16,6 +16,8 @@ services:
     volumes:
       - data:/data
       - backups:/backups
+      # 通知憑證的金鑰，與資料庫分開存放，也不隨資料庫備份。
+      - keys:/keys
     restart: unless-stopped
     read_only: true
     tmpfs:
@@ -38,7 +40,7 @@ services:
         max-size: 10m
         max-file: "3"
 
-  # 手機通知（選用），由 scripts/setup-notify.sh 啟用。服務在 ntfy 停止時仍可使用，因此不設啟動相依。
+  # 手機通知（選用），由 scripts/setup-notify.sh 啟動，連線設定在後台填寫。服務在 ntfy 停止時仍可使用，因此不設啟動相依。
   ntfy:
     image: binwiederhier/ntfy:v2.39.0
     command: serve
@@ -78,4 +80,5 @@ services:
 volumes:
   data:
   backups:
+  keys:
   ntfy:

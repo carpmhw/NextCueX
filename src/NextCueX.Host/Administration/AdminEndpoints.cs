@@ -15,7 +15,7 @@ public sealed record SessionView(bool SignedIn, string CsrfToken, bool LoginAvai
 
 public static class AdminEndpoints
 {
-    // 註冊管理 API。規則由 ClientService 執行，這裡只處理登入與輸入格式。
+    // 註冊管理 API。規則由 ClientService 與 NotificationService 執行，這裡只處理登入與輸入格式。
     public static void MapAdmin(this IEndpointRouteBuilder app)
     {
         var open = app.MapGroup(AdminPortal.Path + "/api").WithMetadata(new RequestSizeLimitAttribute(64 * 1024));
@@ -43,12 +43,18 @@ public static class AdminEndpoints
         admin.MapPost("/clients/{id:int}/enabled", (int id, SetClientEnabled body, ClientService clients, CancellationToken ct) => clients.SetEnabledAsync(id, body, ct));
         admin.MapPost("/clients/{id:int}/token", (int id, ConfirmClient body, ClientService clients, CancellationToken ct) => clients.ResetTokenAsync(id, body, ct));
         admin.MapDelete("/clients/{id:int}", (int id, [FromBody] ConfirmClient body, ClientService clients, CancellationToken ct) => clients.DeleteAsync(id, body, ct));
+        admin.MapGet("/notifications", (NotificationService notifications, CancellationToken ct) => notifications.GetAsync(ct));
+        admin.MapPatch("/notifications", (UpdateNotifications body, NotificationService notifications, CancellationToken ct) => notifications.UpdateAsync(body, ct));
+        admin.MapPost("/notifications/connection-test", (TestNotifications body, HttpContext context, AdminAttempts attempts, NotificationService notifications, CancellationToken ct) =>
+            TestAsync(context, attempts, AuditAction.TestNotificationConnection, () => notifications.TestConnectionAsync(body, ct)));
+        admin.MapPost("/notifications/test-message", (TestNotifications body, HttpContext context, AdminAttempts attempts, NotificationService notifications, CancellationToken ct) =>
+            TestAsync(context, attempts, AuditAction.SendTestNotification, () => notifications.SendTestAsync(body, ct)));
         admin.MapGet("/audit", async (ClientService clients, CancellationToken ct, int? before, int limit = 50) =>
             new { items = await clients.ListAuditAsync(before, limit, ct) });
     }
 
     // 登入。先寫入紀錄再建立工作階段，無法記錄時就不放行。
-    static async Task<IResult> LoginAsync(LoginRequest body, HttpContext context, AdminAccount account, PasswordAttempts attempts, ClientService clients)
+    static async Task<IResult> LoginAsync(LoginRequest body, HttpContext context, AdminAccount account, AdminAttempts attempts, ClientService clients)
     {
         if (!attempts.TryAcquire(context, AuditAction.Login))
             return TooManyAttempts(context);
@@ -62,7 +68,7 @@ public static class AdminEndpoints
 
     // 修改密碼，與紀錄一起提交，無法記錄時密碼也不變。成功後撤銷包含目前在內的全部工作階段，須以新密碼重新登入。
     static async Task<IResult> ChangePasswordAsync(PasswordRequest body, HttpContext context, AdminAccount account, AdminSessions sessions,
-        PasswordAttempts attempts, ClientService clients, NextCueXDbContext db)
+        AdminAttempts attempts, ClientService clients, NextCueXDbContext db)
     {
         if (!attempts.TryAcquire(context, AuditAction.ChangePassword))
             return TooManyAttempts(context);
@@ -84,6 +90,10 @@ public static class AdminEndpoints
         await context.SignOutAsync(AdminSessions.SchemeName);
         return Results.NoContent();
     }
+
+    // 限制測試頻率，避免連續按下時觸發上游的登入失敗封鎖，或讓手機收到大量測試通知。
+    static async Task<IResult> TestAsync(HttpContext context, AdminAttempts attempts, AuditAction action, Func<Task<NotificationTestResult>> run) =>
+        attempts.TryAcquire(context, action) ? Results.Ok(await run()) : TooManyAttempts(context);
 
     // 超過嘗試次數。不寫入紀錄，避免大量嘗試塞滿資料庫。
     static IResult TooManyAttempts(HttpContext context)

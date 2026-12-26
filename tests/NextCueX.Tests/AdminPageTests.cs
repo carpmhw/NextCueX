@@ -7,7 +7,8 @@ namespace NextCueX.Tests;
 /// <summary>以瀏覽器操作後台，並由 API 或資料庫核對實際結果。</summary>
 public sealed class AdminPageTests(Chromium chromium) : IClassFixture<Chromium>, IDisposable
 {
-    static readonly string[] Scripts = ["/admin/theme.js", "/admin/app.js", "/admin/js/api.js", "/admin/js/ui.js", "/admin/js/clients.js", "/admin/js/pages.js"];
+    static readonly string[] Scripts = ["/admin/theme.js", "/admin/app.js", "/admin/js/api.js", "/admin/js/ui.js", "/admin/js/clients.js",
+        "/admin/js/notifications.js", "/admin/js/pages.js"];
 
     readonly TestApp _app = TestApp.ForAdmin();
     readonly List<string> _errors = [];
@@ -83,7 +84,7 @@ public sealed class AdminPageTests(Chromium chromium) : IClassFixture<Chromium>,
         await SubmitLogin(page);
         await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Client 管理" })).ToBeVisibleAsync();
         await FitsWidth(page);
-        foreach (var name in new[] { "總覽", "操作紀錄", "帳號設定" })
+        foreach (var name in new[] { "總覽", "通知設定", "操作紀錄", "帳號設定" })
         {
             await Link(page, name).ClickAsync();
             await Expect(page.GetByRole(AriaRole.Heading, new() { Name = name, Level = 1 })).ToBeVisibleAsync();
@@ -487,5 +488,200 @@ public sealed class AdminPageTests(Chromium chromium) : IClassFixture<Chromium>,
         await page.EvaluateAsync("new Promise(done => setTimeout(done, 100))");
         await Expect(page.GetByLabel("目前密碼")).ToBeVisibleAsync();
         await Expect(Link(page, "帳號設定")).ToHaveAttributeAsync("aria-current", "page");
+    }
+
+    static ILocator Field(IPage page, string name) => page.GetByRole(AriaRole.Textbox, new() { Name = name });
+    static ILocator Result(IPage page) => page.Locator(".result");
+
+    /// <summary>登入並開啟通知設定。</summary>
+    async Task<IPage> OpenNotifications(int width = 1280)
+    {
+        var page = await Login(width);
+        await Link(page, "通知設定").ClickAsync();
+        await Expect(Field(page, "ntfy 伺服器網址")).ToBeVisibleAsync();
+        return page;
+    }
+
+    [Theory]
+    [InlineData(390)]
+    [InlineData(1280)]
+    public async Task 首次設定_測試後啟用_憑證不會回填(int width)
+    {
+        var page = await OpenNotifications(width);
+        await Button(page, "測試連線").ClickAsync();
+        await Expect(page.GetByRole(AriaRole.Alert).Last).ToContainTextAsync("請先填寫並儲存");
+        await Field(page, "ntfy 伺服器網址").FillAsync("http://ntfy");
+        await Field(page, "Topic").FillAsync("todo");
+        await Field(page, "ntfy Token").FillAsync(FakeNtfy.Token);
+        await Expect(page.Locator("form")).ToContainTextAsync("明文傳送 Token");
+        await Button(page, "測試連線").ClickAsync();
+        await Expect(page.GetByRole(AriaRole.Alert).Last).ToContainTextAsync("尚未儲存");
+        Assert.Empty(_app.Ntfy.Requests);
+
+        await Button(page, "儲存設定").ClickAsync();
+        await Expect(Status(page).First).ToContainTextAsync("通知目前已停用");
+        await Expect(Button(page, "儲存設定")).ToBeFocusedAsync();
+        await Expect(Field(page, "ntfy Token")).ToHaveValueAsync("");
+        await Expect(page.Locator("form")).ToContainTextAsync("已設定，留空則保留");
+        await Button(page, "測試連線").ClickAsync();
+        await Expect(Result(page)).ToContainTextAsync("帳號驗證成功");
+        Assert.Empty(_app.Ntfy.Received);
+
+        await Button(page, "傳送測試通知").ClickAsync();
+        await Expect(Dialog(page)).ToContainTextAsync("http://ntfy");
+        await Expect(Dialog(page)).ToContainTextAsync("「todo」");
+        await InDialog(page, "取消").ClickAsync();
+        Assert.Empty(_app.Ntfy.Received);
+        await Button(page, "傳送測試通知").ClickAsync();
+        await InDialog(page, "傳送測試通知").ClickAsync();
+        await Expect(Result(page)).ToContainTextAsync("不代表手機已收到");
+        Assert.Single(_app.Ntfy.Received);
+
+        await page.GetByLabel("啟用通知").CheckAsync();
+        await Button(page, "儲存設定").ClickAsync();
+        await Expect(Status(page).First).ToContainTextAsync("通知目前啟用中");
+        Assert.Equal("1|2", _app.Sql<string>("SELECT Enabled || '|' || Version FROM NotificationSettings"));
+        await FitsWidth(page);
+        Assert.DoesNotContain(FakeNtfy.Token, await page.ContentAsync()
+            + await page.EvaluateAsync<string>("JSON.stringify([{...localStorage}, {...sessionStorage}, [...document.querySelectorAll('input')].map(i => i.value)])"));
+
+        await Link(page, "操作紀錄").ClickAsync();
+        await Expect(page.Locator(".entry").Nth(0)).ToContainTextAsync("編輯「通知設定」版本 2；啟用通知");
+        await Expect(page.Locator(".entry").Nth(1)).ToContainTextAsync("傳送測試通知「通知設定」版本 1");
+        await Expect(page.Locator(".entry").Nth(2)).ToContainTextAsync("測試連線「通知設定」版本 1");
+        Assert.Empty(_errors);
+    }
+
+    [Fact]
+    public async Task 啟用_Access_須填兩個憑證_換伺服器須重填_停用時提示清除()
+    {
+        await _app.Configure(true, "https://ntfy.example.com", "todo", FakeNtfy.Token);
+        _app.Ntfy.Accepted.Add($"https://ntfy.example.com|Bearer {FakeNtfy.Token}");
+        var page = await OpenNotifications();
+        var access = page.GetByLabel("經由 Cloudflare Access 連線");
+        var (id, secret) = (Field(page, "Client ID"), Field(page, "Client Secret"));
+        await Expect(id).ToBeHiddenAsync();
+        await access.CheckAsync();
+        await id.FillAsync("CF-Access-Client-Id: abc");
+        await access.UncheckAsync(); // 隱藏欄位的內容不會送出，因此不算未儲存的變更
+        await Button(page, "測試連線").ClickAsync();
+        await Expect(Result(page)).ToContainTextAsync("成功");
+        _app.Ntfy.Requests.Clear();
+        await access.CheckAsync();
+        await secret.FillAsync("secret-1");
+        await Button(page, "儲存設定").ClickAsync();
+        await Expect(id).ToBeFocusedAsync();
+        await Expect(id).ToHaveAccessibleDescriptionAsync("請填寫 Client ID。內容不可含空白，也不要連同標頭名稱一起貼上。");
+        await id.FillAsync("abc.access");
+        await Button(page, "儲存設定").ClickAsync();
+        await Expect(Status(page).First).ToContainTextAsync("已儲存");
+        await Button(page, "測試連線").ClickAsync();
+        await Expect(Result(page)).ToContainTextAsync("成功");
+        Assert.Equal(["GET https://ntfy.example.com/v1/account|abc.access|secret-1"], _app.Ntfy.Requests);
+
+        await id.FillAsync("new.access"); // 換 Client ID 時，Secret 改為必填
+        await Expect(secret).ToHaveAttributeAsync("required", "");
+        await id.FillAsync("");
+        await Field(page, "ntfy 伺服器網址").FillAsync("https://other.example.com");
+        await Expect(page.Locator("form")).ToContainTextAsync("等待送出與重試中的通知也會改送");
+        foreach (var field in new[] { Field(page, "ntfy Token"), id, secret })
+            await Expect(field).ToHaveAttributeAsync("required", "");
+        await Field(page, "ntfy 伺服器網址").FillAsync("https://ntfy.example.com");
+        await access.UncheckAsync();
+        await Expect(page.Locator("form")).ToContainTextAsync("會清除已保存的 Client ID");
+        await page.GetByLabel("啟用通知").UncheckAsync();
+        await Expect(page.Locator("form")).ToContainTextAsync("停用後不會送出任何提醒");
+        await Button(page, "儲存設定").ClickAsync();
+        await Expect(Status(page).First).ToContainTextAsync("通知目前已停用");
+        Assert.Equal("1", _app.Sql<string>("SELECT AccessClientId IS NULL AND AccessClientSecret IS NULL FROM NotificationSettings"));
+        Assert.Empty(_errors);
+    }
+
+    [Fact]
+    public async Task 通知設定的版本衝突不覆蓋_測試也不執行()
+    {
+        await _app.Configure(true, "http://ntfy", "todo", FakeNtfy.Token);
+        var page = await OpenNotifications();
+        await _app.Configure(topic: "changed");
+        await Button(page, "傳送測試通知").ClickAsync();
+        await InDialog(page, "傳送測試通知").ClickAsync();
+        await Expect(Status(page).First).ToContainTextAsync("沒有執行測試");
+        await Expect(Dialog(page)).ToBeHiddenAsync();
+        await Expect(Field(page, "Topic")).ToHaveValueAsync("changed");
+        Assert.Empty(_app.Ntfy.Requests);
+        await _app.Configure(topic: "again");
+        await Field(page, "Topic").FillAsync("mine");
+        await Button(page, "儲存設定").ClickAsync();
+        await Expect(Status(page).First).ToContainTextAsync("沒有儲存");
+        await Expect(Field(page, "Topic")).ToHaveValueAsync("again");
+    }
+
+    [Fact]
+    public async Task 只用鍵盤即可設定通知_三種外觀的文字都可辨識()
+    {
+        var page = await OpenNotifications();
+        await page.GetByLabel("啟用通知").FocusAsync();
+        await page.Keyboard.PressAsync("Space");
+        foreach (var value in new[] { "http://ntfy", "todo", FakeNtfy.Token })
+        {
+            await page.Keyboard.PressAsync("Tab");
+            await page.Keyboard.TypeAsync(value);
+        }
+        await page.Keyboard.PressAsync("Enter");
+        await Expect(Status(page).First).ToContainTextAsync("通知目前啟用中");
+        foreach (var (theme, dark, os) in new[] { ("深色", true, ColorScheme.Light), ("淺色", false, ColorScheme.Dark), ("跟隨系統", true, ColorScheme.Dark) })
+        {
+            await page.EmulateMediaAsync(new() { ColorScheme = os });
+            await page.GetByLabel("外觀模式").SelectOptionAsync(theme);
+            Assert.Equal(dark, await IsDark(page));
+            // 說明文字與所在面板的對比至少 4.5:1
+            Assert.True(await page.EvaluateAsync<double>("""
+                () => {
+                  const light = color => color.match(/\d+/g).slice(0, 3).map(v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
+                    .reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
+                  const [a, b] = [getComputedStyle(document.querySelector('label small')).color, getComputedStyle(document.querySelector('.panel')).backgroundColor].map(light);
+                  return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+                }
+                """) >= 4.5, theme);
+        }
+        Assert.Empty(_errors);
+    }
+
+    [Fact]
+    public async Task 隔離時說明原因_不可修改與測試()
+    {
+        await _app.Configure(true, "http://ntfy", "todo", FakeNtfy.Token);
+        _app.Settings = [.. _app.Settings, ("NextCueX:NotificationIsolation", "true")];
+        _app.Restart();
+        var page = await OpenNotifications();
+        await Expect(page.Locator("#page")).ToContainTextAsync("通知隔離中");
+        await Expect(Field(page, "ntfy 伺服器網址")).ToHaveValueAsync("http://ntfy");
+        foreach (var control in new[] { Field(page, "ntfy 伺服器網址"), page.GetByLabel("啟用通知"), Button(page, "儲存設定"), Button(page, "測試連線"), Button(page, "傳送測試通知") })
+            await Expect(control).ToBeDisabledAsync();
+    }
+
+    [Fact]
+    public async Task 測試通知的回應遺失時_重試不會再發布一次()
+    {
+        await _app.Configure(false, "http://ntfy", "todo", FakeNtfy.Token);
+        var page = await OpenNotifications();
+        var lost = true;
+        await page.RouteAsync("**/test-message", async route =>
+        {
+            if (!lost)
+            {
+                await route.ContinueAsync();
+                return;
+            }
+            lost = false;
+            await route.FetchAsync(new() { Url = route.Request.Url.Replace(TestApp.PageHost, "127.0.0.1"), Headers = Merge(await route.Request.AllHeadersAsync(), new Uri(_app.AdminUrl).Authority) });
+            await route.AbortAsync();
+        });
+        await Button(page, "傳送測試通知").ClickAsync();
+        await InDialog(page, "傳送測試通知").ClickAsync();
+        await Expect(Dialog(page).GetByRole(AriaRole.Alert)).ToContainTextAsync("連不到服務");
+        await InDialog(page, "傳送測試通知").ClickAsync();
+        await Expect(Result(page)).ToContainTextAsync("已接受");
+        Assert.Single(_app.Ntfy.Received);
     }
 }

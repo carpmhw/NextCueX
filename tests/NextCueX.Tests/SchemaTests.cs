@@ -12,9 +12,9 @@ public class SchemaTests
     public void 空資料庫啟動後建立所有資料表()
     {
         using var app = new TestApp();
-        Assert.Equal("AdminRequests,AdminUsers,AuditEntries,ClientSetups,Clients,Deliveries,Reminders,RequestRecords,TaskEvents,Tasks", app.Sql<string>(
+        Assert.Equal("AdminRequests,AdminUsers,AuditEntries,ClientSetups,Clients,Deliveries,NotificationSettings,NotificationSetups,Reminders,RequestRecords,TaskEvents,Tasks", app.Sql<string>(
             "SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '\\_\\_EF%' ESCAPE '\\' ORDER BY name)"));
-        Assert.Equal(3, app.Sql<int>("SELECT COUNT(*) FROM __EFMigrationsHistory"));
+        Assert.Equal(4, app.Sql<int>("SELECT COUNT(*) FROM __EFMigrationsHistory"));
         Assert.Equal(1, app.Sql<int>("SELECT \"notnull\" FROM pragma_table_info('TaskEvents') WHERE name='Client'"));
     }
 
@@ -58,7 +58,7 @@ public class SchemaTests
         var record = app.Sql<string>("SELECT RequestId || ContentHash || ResponseJson || CreatedAtUtc FROM RequestRecords");
 
         app.Restart();
-        Assert.Equal(3, app.Sql<int>("SELECT COUNT(*) FROM __EFMigrationsHistory"));
+        Assert.Equal(4, app.Sql<int>("SELECT COUNT(*) FROM __EFMigrationsHistory"));
         Assert.Equal(record, app.Sql<string>("SELECT RequestId || ContentHash || ResponseJson || CreatedAtUtc FROM RequestRecords"));
         Assert.Equal("已移除的 Client", (string?)(await app.Events(1))[0]!["client"]);
         var again = await app.Create("繳費", new { dueDate = "2026-12-26" }, requestId: "r1");

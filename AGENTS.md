@@ -17,7 +17,7 @@ ntfy 可能是內建的，也可能獨立執行並與其他服務共用。以 `d
 - 它使用 5183 埠，由 CueEchoes 儲存庫的 `deploy/` 維護，不屬於本專案。停止或修改會影響其他服務的通知。
 - 不可執行 `scripts/setup-notify.sh`，也不可設定 `COMPOSE_PROFILES=notify`，兩者都會啟動內建的 ntfy。
 - 已停止的 `nextcuex-ntfy-1` 與 `nextcuex_ntfy` 資料卷是切換前的保留資料，刪除須取得使用者明確同意。
-- 以正式的 `deploy/.env` 啟動其他專案會把提醒送到手機。還原演練須依 README 使用不含通知設定的設定檔。
+- 通知目的地存在資料庫，還原的副本會照樣送到手機。還原演練須依 README 設定 `NextCueX__NotificationIsolation=true`，只移除環境設定沒有作用，也不可匯入正式的金鑰。
 
 操作時的限制：
 
@@ -69,7 +69,7 @@ dotnet ef migrations add <名稱> --project src/NextCueX.Infrastructure --startu
 |---|---|
 | 只有文件 | `git diff --check`，並核對指令與連結 |
 | 任何程式 | Release 建置與全部測試 |
-| `Dockerfile`、`deploy/`、`scripts/`、遷移、備份還原、管理命令、通知、後台入口，或手機頁與後台檔案增減 | 另跑 `scripts/deploy-test.sh`，約 4 分鐘，需要 Docker 與 `jq`。只會刪除 `nextcuex-test` 與 `nextcuex-test-restore` 專案 |
+| `Dockerfile`、`deploy/`、`scripts/`、遷移、備份還原、管理命令、通知、後台入口，或手機頁與後台檔案增減 | 另跑 `scripts/deploy-test.sh`，約 6 分鐘，需要 Docker 與 `jq`。只會刪除 `nextcuex-test` 與 `nextcuex-test-restore` 專案 |
 | MCP 工具、參數說明、伺服器說明，或工具回應的內容 | 另須重跑對話評測。`evals/run.py` 會消耗使用者的 Claude 額度，**先詢問再執行**，用法見 README |
 
 `scripts/deploy-test.sh` 不可與瀏覽器測試同時執行。它會增減 Docker 網路，使 Chromium 中斷連線而誤判失敗。
@@ -102,6 +102,9 @@ PR 會執行建置與測試，目標為 `main` 時另跑部署驗收。
 
 - Client 以資料庫為唯一來源，`NextCueX:Clients` 只在首次啟動匯入一次。每次請求都查資料庫，不可加入快取，否則撤銷會延後生效。
 - Token 只存雜湊，明文只在建立或重設的回應出現一次。重送的回應、請求紀錄與操作紀錄都不可包含。
+- 通知設定以資料庫為唯一來源，`NextCueX:Ntfy` 只移入一次。每次請求與每筆投遞都重新讀取，不可加入快取或在啟動時保存。
+- 通知憑證加密保存，金鑰放在獨立目錄，不可放進資料庫、備份或日誌。缺少金鑰時拒絕啟動，不自動建立新的，也不自動清除憑證，只能由主機命令 `reset-notifications` 清除。目的地改變時須重填憑證，舊值不可送往新的主機。
+- 發送端不跟隨轉址、不使用代理，`http` 只能連到內網。通知隔離優先於所有設定，後台不可解除。
 - 後台只由專用的 HTTPS 埠提供，其他埠的 `/admin` 一律回 404。來源以實際連線位址判斷，不採信轉送標頭。
 - 後台的登入身分與 Client 憑證不可互通。所有異動須檢查同源 `Origin` 與防偽權杖。
 - 異動與操作紀錄在同一交易提交。操作紀錄不寫入 AUD 與信箱，只註明已更換。
@@ -131,6 +134,7 @@ PR 會執行建置與測試，目標為 `main` 時另跑部署驗收。
 - 測試名稱以中文描述行為，用底線分隔條件與結果，例如 `未設定允許來源時不提供手機頁`。
 - 以 `TestApp` 啟動完整服務，使用實體 SQLite 檔案與獨立暫存目錄。提醒用 `TestApp.WithReminders()`，手機頁用 `TestApp.ForBrowser()`，後台用 `TestApp.ForAdmin()`。
 - 時間由 `TestClock` 控制，起點為台北 2026-12-22（週二）09:00。背景排程不會自行觸發，須呼叫 `Clock.Fire()` 或 `Dispatch()`，不要用等待代替。
+- 通知的啟停與切換使用 `TestApp.Configure()`，不要以修改環境設定後重新啟動代替。
 - 外部服務使用 `FakeNtfy` 與 `FakeCloudflare`，測試不連線到外部。
 - 寫入後重新讀取 API 或資料庫，核對實際儲存的內容，不只檢查回應。
 

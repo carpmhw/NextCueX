@@ -8,6 +8,7 @@
 #   scripts/admin.sh import-clients             將 deploy/.env 的 Client 一次性匯入資料庫
 #   scripts/admin.sh admin-init <密碼檔>        建立後台管理員
 #   scripts/admin.sh admin-password <密碼檔>    忘記密碼時重設
+#   scripts/admin.sh reset-notifications        金鑰無法找回時清除通知憑證並停用通知
 set -euo pipefail
 
 compose() { docker compose -f "$(dirname "$0")/../deploy/compose.yaml" "$@"; }
@@ -15,9 +16,18 @@ compose() { docker compose -f "$(dirname "$0")/../deploy/compose.yaml" "$@"; }
 run=(run --rm)
 [ -t 0 ] || run+=(-T)
 
-# 還原、清除、重整、匯入 Client 與變更管理員須獨占資料庫。只有原本在執行的服務才會在結束後重新啟動。
-if [[ "${1:-}" =~ ^(restore|purge|compact|import-clients|admin-init|admin-password)$ ]] && [ -n "$(compose ps -q --status running --status restarting app)" ]; then
-    trap 'compose start app' EXIT
+# 還原、清除、重整、匯入 Client、變更管理員與清除通知憑證須獨占資料庫。只有原本在執行的服務才會在結束後重新啟動。
+# 還原後不自動啟動：備份中的提醒可能立即送到手機，須先核對通知與權限。
+if [[ "${1:-}" =~ ^(restore|purge|compact|import-clients|admin-init|admin-password|reset-notifications)$ ]] && [ -n "$(compose ps -q --status running --status restarting app)" ]; then
+    if [ "$1" = restore ]; then
+        trap 'if [ $? -eq 0 ]; then
+            echo "服務維持停止。核對以上內容後，以 docker compose … up -d --wait 重建容器，步驟見 README「還原」。不要使用 start，它不會套用 deploy/.env 的通知隔離。" >&2
+        else
+            echo "還原未完成，服務維持停止。沒有顯示「還原完成」時資料未變更，可排除問題後重試，或以 docker compose … start 恢復原本的服務。" >&2
+        fi' EXIT
+    else
+        trap 'compose start app' EXIT
+    fi
     compose stop app
 fi
 

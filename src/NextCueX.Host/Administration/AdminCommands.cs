@@ -19,6 +19,7 @@ public static class AdminCommands
           import-clients                將 NextCueX:Clients 一次性匯入資料庫，完成後不再使用該設定
           admin-init <密碼檔|->         建立後台管理員，- 代表由標準輸入讀取密碼
           admin-password <密碼檔|->     忘記密碼時重設，所有登入隨之失效
+          reset-notifications           金鑰無法找回時清除通知憑證並停用通知，之後在後台重填
         """;
 
     // 判斷啟動參數是否為管理命令。不認得的命令也算，才會顯示用法，而不是意外啟動第二個服務。
@@ -29,7 +30,7 @@ public static class AdminCommands
     {
         try
         {
-            if (args[0] is "backup" or "import" or "purge" or "compact" or "admin-password" && !File.Exists(paths.Database))
+            if (args[0] is "backup" or "import" or "purge" or "compact" or "admin-password" or "reset-notifications" && !File.Exists(paths.Database))
                 throw new InvalidOperationException("找不到資料庫，請先啟動一次服務。");
             switch (args)
             {
@@ -59,6 +60,12 @@ public static class AdminCommands
                     return InitializeAdmin(ReadPassword(file, input), paths, configuration, clock, output);
                 case ["admin-password", var file]:
                     return ResetPassword(ReadPassword(file, input), paths, clock, output);
+                case ["reset-notifications"]:
+                    RequireStopped(paths);
+                    output.WriteLine(NotificationImport.Reset(paths, clock)
+                        ? "已清除通知憑證並停用通知，待辦與提醒不受影響。請啟動服務，在後台的「通知設定」重填憑證，測試後再啟用。"
+                        : "沒有已保存的通知憑證，資料未變更。");
+                    return 0;
                 default:
                     output.WriteLine(Usage);
                     return 2;
@@ -184,6 +191,7 @@ public static class AdminCommands
         using var source = name == "-" ? input : File.OpenRead(Path.Combine(paths.Backups, name));
         var (tasks, events) = Maintenance.Restore(paths, source, replace, clock.GetUtcNow().UtcDateTime);
         output.WriteLine($"還原完成，完整性檢查通過：待辦 {tasks} 筆、歷程 {events} 筆。");
+        DescribeNotifications(paths, output);
         if (!ClientImport.IsCompleted(paths))
         {
             output.WriteLine("這份備份沒有 Client 名單，啟動時會重新匯入部署設定的 NextCueX:Clients。請先移除其中已撤銷的客戶端。");
@@ -198,6 +206,26 @@ public static class AdminCommands
         }
         output.WriteLine("備份之後撤銷的權限、憑證與舊的管理密碼可能已經恢復。請核對並重新撤銷後，再開放外部連線。");
         return 0;
+    }
+
+    // 說明還原後會把通知送到哪裡。備份中的提醒可能早已送過，因此提示先隔離核對。
+    static void DescribeNotifications(StoragePaths paths, TextWriter output)
+    {
+        if (!NotificationImport.IsCompleted(paths))
+        {
+            output.WriteLine("這份備份沒有通知設定，解除隔離後會重新移入部署設定的 NextCueX:Ntfy，未設定則停用通知。");
+            output.WriteLine("沒有 NextCueX:Ntfy 卻開啟早報或週報時會拒絕啟動，請先移除 NextCueX:Summary，在後台完成通知設定後再加回。");
+            return;
+        }
+        using var db = Database.Context(paths.Database);
+        var channel = db.NotificationSettings.Single();
+        if (channel.Url is null)
+            return;
+        // 結果未知的提醒只有仍在重試時才會再送出
+        var pending = db.Reminders.Count(r => r.Status == ReminderStatus.Pending
+            || (r.Status == ReminderStatus.Unknown && db.Deliveries.Any(d => d.ReminderId == r.Id && d.NextAttemptAtUtc != null)));
+        output.WriteLine($"通知設定：{(channel.Enabled ? "啟用中" : "已停用")}，目的地 {channel.Url}，主題 {channel.Topic}，待送 {pending} 筆。");
+        output.WriteLine("啟動前請還原對應的金鑰，並先以 NextCueX__NotificationIsolation=true 啟動核對，避免送出過時的提醒或沿用已撤銷的憑證。");
     }
 
     // 顯示標題並要求再次輸入編號。備註可能就是機密，因此不顯示。

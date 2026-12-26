@@ -5,6 +5,7 @@ public enum AuditAction
     Initialize, ImportClients, ResetPassword,
     Login, Logout, ChangePassword,
     CreateClient, UpdateClient, EnableClient, DisableClient, ResetToken, DeleteClient,
+    ImportNotifications, UpdateNotifications, TestNotificationConnection, SendTestNotification, ResetNotifications,
 }
 
 /// <summary>一次管理操作的紀錄。Target 為當時的名稱副本，Client 刪除後仍可查閱。不含密碼、token、Cookie 或待辦內容。</summary>

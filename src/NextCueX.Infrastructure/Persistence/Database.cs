@@ -8,6 +8,9 @@ public sealed record StoragePaths(string Database, string Backups)
 {
     /// <summary>還原時被換下的舊資料庫。與資料庫同一磁碟，移動時不需複製。</summary>
     public string Replaced => Path.Combine(Path.GetDirectoryName(Database)!, "replaced");
+
+    /// <summary>通知憑證的金鑰。部署時另外指定到獨立的資料卷，單獨取得資料庫或備份時才無法解密。</summary>
+    public string Keys { get; init; } = Path.Combine(Path.GetDirectoryName(Database)!, "keys");
 }
 
 /// <summary>直接操作資料庫檔案的共用動作，供備份、還原與清除使用。</summary>

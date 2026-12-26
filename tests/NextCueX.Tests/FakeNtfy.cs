@@ -8,7 +8,19 @@ public sealed class FakeNtfy : HttpMessageHandler
 {
     public const string Token = "tk_secret0123456789";
 
-    /// <summary>已到達伺服器的請求，不論客戶端是否收到回應。</summary>
+    /// <summary>可接受的「目的地|驗證標頭」。切換目的地的案例自行加入，沒有列出的組合視為憑證送錯主機。</summary>
+    public HashSet<string> Accepted { get; } = [$"http://ntfy|Bearer {Token}"];
+
+    /// <summary>所有請求的「方法 網址|Client ID|Client Secret」，包含連線檢查。</summary>
+    public List<string> Requests { get; } = [];
+
+    /// <summary>取代預設的回應內容，用來模擬登入頁或其他服務。</summary>
+    public string? Body { get; set; }
+
+    /// <summary>/v1/account 回應的帳號與角色。</summary>
+    public string Account { get; set; } = """{"username":"nextcuex","role":"user","limits":{"messages":17280}}""";
+
+    /// <summary>已發布的通知，不論客戶端是否收到回應。</summary>
     public List<JsonObject> Received { get; } = [];
 
     /// <summary>無法連線，請求沒有到達。</summary>
@@ -36,20 +48,29 @@ public sealed class FakeNtfy : HttpMessageHandler
     {
         if (Down)
             throw new HttpRequestException(HttpRequestError.ConnectionError);
-        Assert.Equal("POST http://ntfy/", $"{request.Method} {request.RequestUri}");
-        Assert.Equal($"Bearer {Token}", request.Headers.Authorization!.ToString());
-        var text = await request.Content!.ReadAsStringAsync(cancellationToken);
-        Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(text), 1, 8192); // ntfy 的 JSON 上限，超過回 413
-        var body = JsonNode.Parse(text)!.AsObject();
-        Assert.Equal(["message", "sequence_id", "title", "topic"], body.Select(p => p.Key).Order());
-        Received.Add(body);
+        string? Header(string name) => request.Headers.TryGetValues(name, out var values) ? string.Join(',', values) : null;
+        Requests.Add($"{request.Method} {request.RequestUri}|{Header("CF-Access-Client-Id")}|{Header("CF-Access-Client-Secret")}");
+        Assert.Contains($"{request.RequestUri!.GetLeftPart(UriPartial.Authority)}|{request.Headers.Authorization}", Accepted);
+        var reply = Account;
+        if (request.RequestUri.AbsolutePath != "/v1/account")
+        {
+            Assert.Equal("POST /", $"{request.Method} {request.RequestUri.PathAndQuery}");
+            var text = await request.Content!.ReadAsStringAsync(cancellationToken);
+            Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(text), 1, 8192); // ntfy 的 JSON 上限，超過回 413
+            var body = JsonNode.Parse(text)!.AsObject();
+            Assert.Equal(["message", "sequence_id", "title", "topic"], body.Select(p => p.Key).Order());
+            Received.Add(body);
+            reply = new JsonObject { ["id"] = $"msg{Received.Count}", ["event"] = "message", ["topic"] = (string)body["topic"]! }.ToJsonString();
+        }
+        else
+            Assert.Equal(HttpMethod.Get, request.Method);
         if (During is { } action)
             await action();
         if (Hang)
             await Task.Delay(Timeout.Infinite, cancellationToken);
         if (LoseResponse)
             throw new HttpRequestException(HttpRequestError.ResponseEnded);
-        return new HttpResponseMessage(Status);
+        return new HttpResponseMessage(Status) { Content = new StringContent(Body ?? reply) };
     }
 
     /// <summary>服務重新啟動時會釋放處理器，但測試仍要沿用同一個，因此不釋放。</summary>

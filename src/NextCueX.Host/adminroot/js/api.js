@@ -19,7 +19,7 @@ export async function api(method, path, body) {
   let response, text;
   try {
     response = await fetch(`api${path}`, {
-      method, signal: AbortSignal.timeout(15000),
+      method, signal: AbortSignal.timeout(20000), // 通知測試最多等待上游 15 秒，須留有餘裕
       headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
       body: body && JSON.stringify(body),
     });

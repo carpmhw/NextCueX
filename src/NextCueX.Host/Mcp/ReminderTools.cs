@@ -4,7 +4,7 @@ using NextCueX.Core;
 
 namespace NextCueX.Host;
 
-/// <summary>提醒的 MCP 工具。未設定通知管道時由 McpSetup 全部隱藏，AI 才不會承諾做不到的事。</summary>
+/// <summary>提醒的 MCP 工具。通知未啟用時由 McpSetup 全部隱藏，AI 才不會承諾做不到的事。</summary>
 public sealed class ReminderTools(ReminderService reminders)
 {
     const string RemindAtHelp = "提醒時間，須含時差，例如 2026-12-23T08:00:00+08:00。必須晚於現在。使用者沒說幾點時先詢問，不可自行補時刻。";

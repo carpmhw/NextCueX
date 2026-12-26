@@ -69,9 +69,8 @@ public static class McpSetup
                 ? new ReminderTools(context.Services!.GetRequiredService<ReminderService>())
                 : new TaskTools(context.Services!.GetRequiredService<TaskService>(), context.User!.Identity!.Name!), options));
 
-        // 沒有通知管道時，提醒工具視同不存在。
-        bool IsAvailable(Tool tool, MessageContext context) =>
-            methods[tool.Name].DeclaringType != typeof(ReminderTools) || context.Services!.GetRequiredService<NotificationOptions>().Enabled;
+        // 沒有通知管道時，提醒工具視同不存在。客戶端可能沿用先前的清單，因此列出與呼叫時都要核對。
+        bool IsReminder(Tool tool) => methods[tool.Name].DeclaringType == typeof(ReminderTools);
 
         var info = new Implementation
         {
@@ -90,7 +89,8 @@ public static class McpSetup
                 .AddListToolsFilter(next => async (context, ct) =>
                 {
                     var result = await next(context, ct);
-                    result.Tools = [.. result.Tools.Where(tool => IsAvailable(tool, context) && IsAllowed(tool, context))];
+                    var reminders = await context.Services!.GetRequiredService<NotificationState>().IsEnabledAsync(ct);
+                    result.Tools = [.. result.Tools.Where(tool => (reminders || !IsReminder(tool)) && IsAllowed(tool, context))];
                     return result;
                 })
                 .AddCallToolFilter(next => async (context, ct) =>
@@ -99,7 +99,7 @@ public static class McpSetup
                     {
                         if (context.MatchedPrimitive is McpServerTool { ProtocolTool: var tool })
                         {
-                            if (!IsAvailable(tool, context))
+                            if (IsReminder(tool) && !await context.Services!.GetRequiredService<NotificationState>().IsEnabledAsync(ct))
                                 return Error("REMINDERS_DISABLED", "尚未設定通知管道，無法使用提醒。");
                             if (!IsAllowed(tool, context))
                                 return Error("FORBIDDEN", "此客戶端只有讀取權限。");

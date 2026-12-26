@@ -354,8 +354,7 @@ public class ReminderTests
         foreach (var time in new[] { "08:00", "08:01", "08:03" })
             await At(app, $"2026-12-23T{time}:00+08:00");
         Assert.Contains("NOTIFICATION_FAILING", (await app.Get("/api/status"))["warnings"]!.ToJsonString());
-        app.Settings = [];
-        app.Restart();
+        await app.Configure(enabled: false);
         Assert.DoesNotContain("NOTIFICATION_FAILING", (await app.Get("/api/status"))["warnings"]!.ToJsonString());
     }
 
@@ -455,8 +454,7 @@ public class ReminderTests
         await app.Add("已結束", new { remindHint = "晚上" });
         await app.SetStatus(2, 1, "Done");
         await app.Add("沒有原話");
-        app.Settings = [("NextCueX:Ntfy:Url", "http://ntfy"), ("NextCueX:Ntfy:Topic", "todo"), ("NextCueX:Ntfy:Token", FakeNtfy.Token)];
-        app.Restart();
+        await app.Configure(true, "http://ntfy", "todo", FakeNtfy.Token);
         await app.Dispatch();
         Assert.Equal(0, app.Sql<int>("SELECT COUNT(*) FROM Reminders"));
         var hint = Assert.Single((await app.Get("/api/reminders"))["unscheduledHints"]!.AsArray())!;
@@ -473,8 +471,7 @@ public class ReminderTests
     {
         using var app = TestApp.WithReminders();
         await Remind(app, await app.Add("備份"));
-        app.Settings = [];
-        app.Restart();
+        await app.Configure(enabled: false);
         Assert.Equal("REMINDERS_DISABLED", (string?)(await Remind(app, 1, expect: HttpStatusCode.Conflict))["code"]);
         Assert.Equal("REMINDERS_DISABLED", (string?)(await Change(app, 1, new { expectedVersion = 1, remindAt = Tomorrow8 }, HttpStatusCode.Conflict))["code"]);
         await Change(app, 1, new { expectedVersion = 1, cancel = true });

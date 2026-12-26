@@ -11,6 +11,9 @@ public interface IClientStore
     /// <summary>單獨寫入一筆紀錄，用於登入、登出與未成功的異動。不接受取消，連線中斷不可略過紀錄。</summary>
     Task RecordAsync(AuditEntry entry);
 
+    /// <summary>補上已受理請求的最後結果，同時更新請求紀錄與管理紀錄。不接受取消，實際已執行的操作須留下結果。</summary>
+    Task CompleteAsync(string requestId, string responseJson, int auditId, string result);
+
     /// <summary>更新最近成功存取的時間。</summary>
     Task TouchAsync(int id, DateTime nowUtc, CancellationToken ct);
 
@@ -31,6 +34,9 @@ public interface IClientSession : IAsyncDisposable
     Task AddAsync(Client client, CancellationToken ct);
 
     void Remove(Client client);
+
+    /// <summary>取得並追蹤通知設定。</summary>
+    Task<NotificationChannel> GetNotificationsAsync(CancellationToken ct);
 
     /// <summary>將異動、紀錄與請求結果一起提交。</summary>
     Task CommitAsync(AuditEntry entry, RequestRecord request, CancellationToken ct);

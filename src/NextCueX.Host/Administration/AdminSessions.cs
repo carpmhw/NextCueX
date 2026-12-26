@@ -57,8 +57,8 @@ public sealed class AdminSessions(TimeProvider clock) : ITicketStore
     public void Clear() => _tickets.Clear();
 }
 
-/// <summary>每個來源每分鐘 5 次密碼嘗試。登入與改密分開計算，忘記目前密碼時仍可重新登入。</summary>
-public sealed class PasswordAttempts : IDisposable
+/// <summary>每個來源對同一種操作每分鐘 5 次，用於密碼嘗試與通知測試。各種操作分開計算，忘記目前密碼時仍可重新登入。</summary>
+public sealed class AdminAttempts : IDisposable
 {
     readonly PartitionedRateLimiter<(IPAddress Source, AuditAction Action)> _limiter =
         PartitionedRateLimiter.Create<(IPAddress Source, AuditAction Action), (IPAddress, AuditAction)>(key =>
@@ -80,7 +80,7 @@ public static class AdminSessionSetup
     public static void AddAdminSession(this IServiceCollection services)
     {
         services.AddSingleton<AdminSessions>();
-        services.AddSingleton<PasswordAttempts>();
+        services.AddSingleton<AdminAttempts>();
         // 工作階段本來就不跨重新啟動，金鑰也不寫入磁碟。
         services.AddDataProtection().UseEphemeralDataProtectionProvider();
         services.AddAntiforgery(options =>

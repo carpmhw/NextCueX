@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 部署驗收：以假資料在獨立的 Compose 專案驗證乾淨部署、持久化、匯入、後台、備份、還原、升級、回退與清除。
+# 部署驗收：以假資料在獨立的 Compose 專案驗證乾淨部署、持久化、匯入、後台、備份、還原、升級、回退、清除與通知。
 # 會刪除 nextcuex-test 與 nextcuex-test-restore 的資料卷，不使用 deploy/.env，也不碰正式專案。
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -46,7 +46,9 @@ refuses() {
     echo "通過：$1"
 }
 in_volume() { compose run --rm -T --entrypoint sh app -c "$1"; }
+FAKE_NTFY=$RESTORE-fake-ntfy
 remove_projects() {
+    docker rm -f $FAKE_NTFY >/dev/null 2>&1 || true
     COMPOSE_PROFILES=notify COMPOSE_PROJECT_NAME=$MAIN compose down -v --remove-orphans
     COMPOSE_PROJECT_NAME=$RESTORE compose down -v --remove-orphans
 }
@@ -64,7 +66,7 @@ step "Compose 設定"
 compose config --quiet
 COMPOSE_PROFILES=notify compose config --format json > "$work/config.json"
 same "只發布到 127.0.0.1" 127.0.0.1 "$(jq -r '[.services[].ports[].host_ip] | unique | join(",")' "$work/config.json")"
-same "資料卷隨專案命名且非 external" "${MAIN}_backups,${MAIN}_data,${MAIN}_ntfy" \
+same "資料卷隨專案命名且非 external" "${MAIN}_backups,${MAIN}_data,${MAIN}_keys,${MAIN}_ntfy" \
     "$(jq -r '[.volumes[] | if .external then "external" else .name end] | sort | join(",")' "$work/config.json")"
 same "預設不發布後台" 5180,80 "$(jq -r '[.services[].ports[].target] | unique | reverse | join(",")' "$work/config.json")"
 same "後台只綁定指定位址" 127.0.0.1:5195 "$(compose_admin config --format json | jq -r '.services.app.ports[] | select(.target == 5182) | "\(.host_ip):\(.published)"')"
@@ -122,7 +124,7 @@ refuses "不可重複建立管理員" "管理員已存在" scripts/admin.sh admi
 save_logs
 compose_admin up -d --wait
 same "HTTPS 可開啟登入頁" 200 "$(admin_code /admin/)"
-for file in theme.js app.js js/{api,ui,clients,pages}.js app.css icon.svg icon-dark.svg; do same "提供後台 $file" 200 "$(admin_code "/admin/$file")"; done
+for file in theme.js app.js js/{api,ui,clients,notifications,pages}.js app.css icon.svg icon-dark.svg; do same "提供後台 $file" 200 "$(admin_code "/admin/$file")"; done
 same "原埠沒有後台" "404 404" "$(for path in /admin/ /admin/api/session; do curl -s -o /dev/null -w '%{http_code} ' "http://127.0.0.1:5190$path"; done | xargs)"
 same "後台埠沒有待辦" 404 "$(admin_code /api/tasks -H "Authorization: Bearer $token")"
 same "後台埠不接受 HTTP" 000 "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5195/admin/ || true)"
@@ -181,6 +183,8 @@ step "由舊版升級，再以舊映像與升級前備份回退"
 git cat-file -e "$OLD_COMMIT" 2>/dev/null || git fetch -q --depth 1 origin "$OLD_COMMIT"
 git archive "$OLD_COMMIT" | docker build -q --build-arg VERSION=0.0.0 -t nextcuex:0.0.0 - > /dev/null
 printf 'NextCueX__Clients__0__Name=deploy-test\nNextCueX__Clients__0__Token=%s\nNextCueX__Clients__0__Access=ReadWrite\n' "$token" > "$work/env.old"
+legacy_ntfy=tk_$(openssl rand -hex 12)
+printf 'NextCueX__Ntfy__Url=http://ntfy\nNextCueX__Ntfy__Topic=todo\nNextCueX__Ntfy__Token=%s\n' "$legacy_ntfy" >> "$work/env.old"
 use $RESTORE 5191
 export NEXTCUEX_ENV_FILE="$work/env.old" NEXTCUEX_VERSION=0.0.0
 compose up -d --wait --no-build
@@ -194,6 +198,13 @@ same "升級時另有自動備份" 1 "$(in_volume 'ls /backups/*pre-clients* | w
 api /api/tasks -d '{"requestId":"u1","title":"舊版建立"}' >/dev/null
 same "升級前的請求重送不會重複建立" 1 "$(total)"
 api /api/tasks -d '{"requestId":"u2","title":"升級後新增"}' >/dev/null
+save_logs
+grep -vE '^NextCueX__(Clients|Ntfy)__' "$work/env.old" > "$work/env.migrated" || true
+NEXTCUEX_ENV_FILE="$work/env.migrated" compose up -d --wait --no-build
+same "移除舊設定並重建後，通知仍可使用" 201 "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+    http://127.0.0.1:5191/api/reminders -d '{"requestId":"u3","taskId":1,"remindAt":"2099-01-01T08:00:00+08:00"}')"
+same "資料庫與備份不含通知 Token 明文" 0 "$(in_volume "cat /data/nextcuex.db* /backups/* | grep -c $legacy_ntfy || true")"
+same "金鑰目錄只有服務可存取" "700 1654" "$(in_volume 'stat -c "%a %u" /keys')"
 save_logs
 compose stop
 export NEXTCUEX_VERSION=0.0.0
@@ -245,13 +256,23 @@ step "手機通知"
 same "未設定時不可建立提醒" REMINDERS_DISABLED "$(curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
     http://127.0.0.1:5190/api/reminders -d '{"requestId":"n0","taskId":2,"remindAt":"2099-01-01T08:00:00+08:00"}' | jq -r .code)"
 scripts/setup-notify.sh > "$work/notify" 2>/dev/null
-phone=$(sed -n 's/^ *密碼：//p' "$work/notify")
+phone=$(sed -n 's/^ *密碼：//p' "$work/notify") ntfy_token=$(sed -n 's/^ *Token：//p' "$work/notify")
+same "只在設定檔記下要啟動內建的 ntfy" COMPOSE_PROFILES=notify "$(grep -iE 'notify|ntfy' "$work/env" | xargs)"
 save_logs
 export COMPOSE_PROFILES=notify
-compose up -d --wait
+compose_admin up -d --wait
+csrf=$(admin /admin/api/session | jq -r .csrfToken)
+same "重新登入後台" 204 "$(admin_code /admin/api/login -d "{\"password\":\"$password\"}")"
+csrf=$(admin /admin/api/session | jq -r .csrfToken)
+admin /admin/api/notifications -X PATCH -d "{\"requestId\":\"c1\",\"expectedVersion\":0,\"enabled\":false,\"url\":\"http://ntfy\",\"topic\":\"todo\",\"token\":\"$ntfy_token\"}" > "$work/saved"
+same "後台儲存通知設定" "1 false true" "$(jq -r '"\(.version) \(.enabled) \(.hasToken)"' "$work/saved")"
+same "唯寫帳號通過連線測試" Succeeded "$(admin /admin/api/notifications/connection-test -d '{"requestId":"c2","expectedVersion":1}' | jq -r .outcome)"
+same "停用時仍可傳送測試通知" Succeeded "$(admin /admin/api/notifications/test-message -d '{"requestId":"c3","expectedVersion":1}' | jq -r .outcome)"
+same "啟用通知" true "$(admin /admin/api/notifications -X PATCH -d '{"requestId":"c4","expectedVersion":1,"enabled":true}' | jq -r .enabled)"
 ntfy() { curl -s -m 10 "http://127.0.0.1:5193$1" "${@:2}"; }
 code() { ntfy "$1" -o /dev/null -w '%{http_code}' "${@:2}"; }
-received() { ntfy '/todo/json?poll=1&since=all' -u "phone:$phone" | jq -r '"\(.title)|\(.message)|\(.sequence_id)"'; }
+messages() { ntfy '/todo/json?poll=1&since=all' -u "phone:$phone" | jq -r '"\(.title)|\(.message)|\(.sequence_id)"'; }
+received() { messages | grep -v '|test-' || true; }
 # 建立數秒後到期的提醒
 remind() { api /api/reminders -d "{\"requestId\":\"$1\",\"taskId\":2,\"remindAt\":\"$(date -u -d "+$2 seconds" +%FT%TZ)\"}" | jq -r .reminder.id; }
 state() { api "/api/reminders?taskId=2" | jq -r --argjson id "$1" '.items[] | select(.id == $id) | .status'; }
@@ -261,6 +282,8 @@ same "密碼錯誤不可訂閱" 401 "$(code '/todo/json?poll=1' -u phone:wrong)"
 same "匿名不可發送" 403 "$(code /todo -d x)"
 same "手機帳號不可發送" 403 "$(code /todo -d x -u "phone:$phone")"
 same "手機帳號不可讀其他主題" 403 "$(code '/other/json?poll=1' -u "phone:$phone")"
+same "手機收到測試通知" 1 "$(messages | grep -c 'NextCueX 測試通知|這是由管理後台送出的測試。|test-')"
+refuses "重新執行不會默默更換既有憑證" "加上 --rotate" scripts/setup-notify.sh
 first=$(remind n1 3)
 until_state "$first" Sent 30 "到期後送出"
 same "手機收到的內容只有標題" "待辦提醒|更新 NAS 憑證|reminder-$first-v1" "$(received)"
@@ -282,7 +305,66 @@ save_logs
 compose exec -T ntfy sh -c 'rm -f /var/lib/ntfy/cache.db*'
 compose restart ntfy
 for _ in $(seq 30); do [ "$(code /v1/health)" = 200 ] && break; sleep 1; done
-same "清空後不留通知標題" "200 " "$(code '/todo/json?poll=1&since=all' -u "phone:$phone") $(received)"
+same "清空後不留通知標題" "200 " "$(code '/todo/json?poll=1&since=all' -u "phone:$phone") $(messages)"
+
+step "還原通知設定：先隔離核對，再分開復原金鑰"
+compose stop ntfy
+fourth=$(remind n4 2)
+for _ in $(seq 30); do api "/api/reminders?taskId=2" | jq -e '.items[-1].deliveries[0].lastError' >/dev/null && break; sleep 1; done
+tar_keys() { compose exec -T app tar -C /keys -cf - .; }
+(umask 077; tar_keys > "$work/keys.tar")
+pending=$(scripts/admin.sh backup | sed -n 's/^備份完成：//p')
+in_volume "cat /backups/$pending" > "$work/pending.db"
+state_before=$(state "$fourth")
+[ "$state_before" = Pending ] || fail "備份前的提醒應為尚未送出，實際為 $state_before"
+use $RESTORE 5191
+export COMPOSE_PROFILES=
+cp "$work/env" "$work/env.isolated" && sed -i '/^COMPOSE_PROFILES=/d' "$work/env.isolated"
+cp "$work/env.isolated" "$work/env.restored"
+echo 'NextCueX__NotificationIsolation=true' >> "$work/env.isolated"
+scripts/admin.sh restore "$work/pending.db" > "$work/restore"
+grep -q '通知設定：啟用中，目的地 http://ntfy，主題 todo，待送 1 筆' "$work/restore" || fail "還原時沒有列出通知設定"
+# 只記錄請求的假 ntfy，用來證明隔離時沒有任何連線
+printf '#!/bin/sh\nread -r line; echo "$line" >> /tmp/requests\nprintf "HTTP/1.1 403 Forbidden\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n"\n' > "$work/fake-ntfy"
+chmod 755 "$work/fake-ntfy"
+NEXTCUEX_ENV_FILE="$work/env.isolated" compose create
+docker run -d --name $FAKE_NTFY --network ${RESTORE}_default --network-alias ntfy -v "$work/fake-ntfy:/fake-ntfy:ro" \
+    --entrypoint sh nextcuex:0.0.1 -c 'touch /tmp/requests; exec nc -lk -p 80 -e /fake-ntfy' > /dev/null
+requests() { docker exec $FAKE_NTFY sh -c 'wc -l < /tmp/requests' | tr -d ' '; }
+NEXTCUEX_ENV_FILE="$work/env.isolated" compose up -d --wait
+same "沒有金鑰時可在隔離模式啟動" NOTIFICATION_ISOLATED "$(api /api/status | jq -r '.warnings[] | select(startswith("NOTIFICATION"))')"
+attempts() { api "/api/reminders?taskId=2" | jq --argjson id "$fourth" '.items[] | select(.id == $id) | .deliveries[0].attempts'; }
+kept=$(attempts)
+# 須等到重試時間已過，沒有連線才能證明隔離有效
+retry_at=$(api "/api/reminders?taskId=2" | jq --argjson id "$fourth" '.items[] | select(.id == $id) | .deliveries[0].nextAttemptAtUtc | sub("\\.[0-9]+"; "") | fromdate')
+while [ "$(date +%s)" -le "$retry_at" ]; do sleep 1; done
+sleep 25 # 至少兩輪排程
+same "隔離期間沒有任何連線" 0 "$(requests)"
+same "隔離期間不消耗待送紀錄" "$kept Pending" "$(attempts) $(state "$fourth")"
+save_logs
+export NEXTCUEX_ENV_FILE="$work/env.restored"
+if compose up -d --wait 2>/dev/null; then fail "缺少金鑰時不應啟動"; fi
+compose logs app | grep -q '金鑰遺失' || fail "缺少金鑰的失敗原因不符"
+echo "通過：解除隔離但缺少金鑰時拒絕啟動"
+save_logs
+compose stop
+compose run --rm -T --entrypoint tar app -C /keys -xf - < "$work/keys.tar"
+compose up -d --wait
+for _ in $(seq 90); do [ "$(requests)" -gt 0 ] && break; sleep 1; done
+[ "$(requests)" -gt 0 ] || fail "復原金鑰並解除隔離後應恢復送出"
+echo "通過：復原金鑰並解除隔離後恢復送出"
+save_logs
+docker rm -f $FAKE_NTFY > /dev/null
+in_volume 'rm -rf /keys/*'
+if compose up -d --wait --force-recreate 2>/dev/null; then fail "金鑰遺失後不應啟動"; fi
+scripts/admin.sh reset-notifications > "$work/reset" 2>/dev/null
+grep -q 已清除通知憑證 "$work/reset" || fail "沒有清除通知憑證"
+compose up -d --wait
+same "金鑰永久遺失時，清除憑證後恢復啟動，提醒仍保留" "2 1" "$(api /api/tasks/2 | jq -r .task.id) $(api "/api/reminders?taskId=2" | jq --argjson id "$fourth" '[.items[] | select(.id == $id)] | length')"
+save_logs
+compose down -v
+export NEXTCUEX_ENV_FILE="$work/env" COMPOSE_PROFILES=notify
+use $MAIN 5190
 compose --profile notify rm -sf ntfy
 same "停用後 ntfy 已移除" "" "$(docker ps -aq --filter "name=$MAIN-ntfy")"
 cp "$work/env" "$work/env.before"
@@ -294,9 +376,8 @@ same "通知設定失敗時設定檔不變" "$(sha256sum < "$work/env.before")" 
 step "日誌不含憑證與待辦內容"
 save_logs
 grep -q 每日備份完成 "$work/logs" || fail "沒有收集到日誌，檢查無效"
-ntfy_token=$(sed -n 's/^NextCueX__Ntfy__Token=//p' "$work/env")
 [ -n "$ntfy_token" ] && [ -n "$phone" ] || fail "沒有取得通知憑證，檢查無效"
-for secret in "$token" "$reader" "$password" "$ntfy_token" "$phone" hunter2 憑證 "NAS 登入"; do
+for secret in "$token" "$reader" "$password" "$ntfy_token" "$legacy_ntfy" "$phone" hunter2 "更新憑證" "NAS 憑證" "NAS 登入"; do
     if grep -qF -- "$secret" "$work/logs"; then fail "日誌出現敏感內容"; fi
 done
 echo "通過：日誌檢查"
