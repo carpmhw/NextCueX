@@ -4,18 +4,22 @@ import { $, ago, busy, button, el, field, flag, timeOf } from './ui.js';
 const ACTIONS = {
   Initialize: '建立管理員', ImportClients: '匯入', ResetPassword: '在主機重設密碼', Login: '登入', Logout: '登出', ChangePassword: '修改密碼',
   CreateClient: '新增', UpdateClient: '編輯', EnableClient: '啟用', DisableClient: '停用', ResetToken: '重設 Token', DeleteClient: '刪除',
+  ImportNotifications: '匯入', UpdateNotifications: '編輯', TestNotificationConnection: '測試連線', SendTestNotification: '傳送測試通知', ResetNotifications: '在主機清除憑證',
 };
 const RESULTS = {
   LOGIN_FAILED: '密碼不正確', PASSWORD_MISMATCH: '目前密碼不正確', PASSWORD_INVALID: '新密碼不符規則', VERSION_CONFLICT: '已被其他操作修改',
   CLIENT_NOT_FOUND: '已不存在', CLIENT_NAME_INVALID: '名稱無效', CLIENT_NAME_TAKEN: '名稱重複', CLIENT_AUTH_INVALID: '驗證方式不符',
   CLIENT_AUDIENCE_INVALID: 'AUD 無效', CLIENT_AUDIENCE_TAKEN: 'AUD 重複', CLIENT_EMAIL_INVALID: '信箱無效', CLOUDFLARE_TEAM_MISSING: '未設定 Cloudflare 團隊',
+  NOTIFY_URL_INVALID: '網址無效', NOTIFY_TOPIC_INVALID: 'Topic 無效', NOTIFY_TOKEN_INVALID: 'Token 無效或未填', NOTIFY_CLIENT_ID_INVALID: 'Client ID 無效或未填',
+  NOTIFY_CLIENT_SECRET_INVALID: 'Client Secret 無效或未填', NOTIFY_KEY_UNAVAILABLE: '無法使用金鑰目錄', NOTIFY_ISOLATED: '通知隔離中', NOTIFY_NOT_CONFIGURED: '尚未設定',
+  NOTIFY_REJECTED: '驗證或授權遭拒', NOTIFY_REDIRECTED: '被要求轉址', NOTIFY_ANONYMOUS: '被視為未登入', NOTIFY_UNREACHABLE: '無法連線', NOTIFY_FAILED: '伺服器回應錯誤',
   VALIDATION_FAILED: '內容無效', REQUEST_ID_REUSED: '重複的請求',
 };
 
 // 一筆紀錄。未列出的代碼直接顯示，日後新增時不會變成空白。
 const entry = item => el('li', { class: 'entry' }, timeOf(item.occurredAtUtc),
   el('span', {}, `${ACTIONS[item.action] ?? item.action}${item.target ? `「${item.target}」` : ' Client'}`, item.detail && el('small', {}, item.detail)),
-  item.result === 'OK' ? el('small', {}, '成功') : el('small', { class: 'error' }, `失敗：${RESULTS[item.result] ?? item.result}`));
+  item.result === 'OK' ? el('small', {}, '成功') : item.result === 'NOTIFY_UNKNOWN' ? el('small', {}, '結果未知') : el('small', { class: 'error' }, `失敗：${RESULTS[item.result] ?? item.result}`));
 
 // 總覽：統計、最近存取與最近五筆操作。
 export async function renderOverview(page, list) {

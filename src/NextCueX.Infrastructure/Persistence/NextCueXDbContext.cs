@@ -15,6 +15,8 @@ public sealed class NextCueXDbContext(DbContextOptions<NextCueXDbContext> option
     public DbSet<RequestRecord> RequestRecords => Set<RequestRecord>();
     public DbSet<Client> Clients => Set<Client>();
     public DbSet<ClientSetup> ClientSetups => Set<ClientSetup>();
+    public DbSet<NotificationChannel> NotificationSettings => Set<NotificationChannel>();
+    public DbSet<NotificationSetup> NotificationSetups => Set<NotificationSetup>();
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
     public DbSet<AdminRequest> AdminRequests => Set<AdminRequest>();
     public DbSet<IdentityUser> AdminUsers => Set<IdentityUser>();
@@ -65,6 +67,8 @@ public sealed class NextCueXDbContext(DbContextOptions<NextCueXDbContext> option
             client.HasIndex(c => c.Audience).IsUnique();
         });
         model.Entity<ClientSetup>().Property(s => s.Id).ValueGeneratedNever();
+        model.Entity<NotificationChannel>().Property(c => c.Id).ValueGeneratedNever();
+        model.Entity<NotificationSetup>().Property(s => s.Id).ValueGeneratedNever();
         model.Entity<AdminRequest>().HasKey(r => r.RequestId);
         // 只有一位以密碼登入的管理員，不建立用不到的信箱、電話與鎖定欄位。
         model.Entity<IdentityUser>(user =>

@@ -110,14 +110,14 @@ MCP 端點為 `http://127.0.0.1:5180/mcp`（Streamable HTTP），使用與 REST 
 
 | 功能 | 用途 | 需要準備 |
 |---|---|---|
-| [後台](#後台選用) | 新增客戶端、調整權限、撤銷憑證與查閱操作紀錄 | 可信任的內網、HTTPS 憑證 |
-| [手機提醒](#手機提醒選用) | 在指定時間通知手機，也可開啟早報與週報 | Android 手機、手機連得到的網址 |
+| [後台](#後台選用) | 新增客戶端、調整權限、撤銷憑證、設定手機通知與查閱操作紀錄 | 可信任的內網、HTTPS 憑證 |
+| [手機提醒](#手機提醒選用) | 在指定時間通知手機，也可開啟早報與週報 | 後台、Android 手機、手機連得到的網址 |
 | [手機頁](#手機頁選用) | 在家用手機瀏覽與編輯待辦 | 可信任的區域網路 |
 | [遠端連線](#遠端連線) | 讓 ChatGPT 等外部客戶端使用 | Cloudflare 網域與 Tunnel |
 
 ### 後台（選用）
 
-在內網以瀏覽器管理客戶端：新增、調整權限、停用、重設 token、設定 Cloudflare 登入，並查閱操作紀錄。第一次啟動後，客戶端只能由後台變更。
+在內網以瀏覽器管理客戶端與手機通知：新增、調整權限、停用、重設 token、設定 Cloudflare 登入、切換 ntfy，並查閱操作紀錄。第一次啟動後，客戶端與通知設定只能由後台變更。
 
 後台使用獨立的 HTTPS 埠，同時檢查網域與來源位址，預設關閉。原本的 `5180` 埠沒有後台。
 
@@ -181,7 +181,8 @@ docker compose -f deploy/compose.yaml logs app | grep 拒絕後台連線
 |---|---|
 | 總覽 | 客戶端數量、最近存取與最近操作 |
 | Client 管理 | 搜尋、新增、編輯、停用、重設 token 與刪除 |
-| 操作紀錄 | 登入與每次異動的時間、對象及結果，不含密碼、token、AUD 與信箱 |
+| 通知設定 | ntfy 的網址、Topic、憑證與啟停，並可測試，見[手機提醒](#手機提醒選用)。憑證儲存後不會再顯示 |
+| 操作紀錄 | 登入、每次異動與通知測試的時間、對象及結果，不含密碼、token、AUD 與信箱 |
 | 帳號設定 | 修改密碼，成功後所有裝置都會登出 |
 
 - **新增**：驗證方式可選 Bearer Token 或 Cloudflare Access，建立後不可更改。新客戶端預設為唯讀。
@@ -206,35 +207,61 @@ docker compose -f deploy/compose.yaml up -d --wait
 <details>
 <summary><b>設定步驟、送達規則與停用</b></summary>
 
-#### 1. 啟用
+#### 1. 準備 ntfy
 
-依 ntfy 的位置選擇一種，不要同時使用。
+連線設定都在[後台](#後台選用)填寫，請先啟用後台。再依 ntfy 的位置選擇一種，不要同時使用。
 
 **使用內建的 ntfy**
 
 ```bash
-scripts/setup-notify.sh                                    # 啟動 ntfy、建立帳號，並寫入 deploy/.env
-docker compose -f deploy/compose.yaml up -d --wait
+scripts/setup-notify.sh      # 啟動 ntfy、建立帳號，並顯示要填入後台的網址、Topic 與 Token
 ```
 
-腳本會顯示手機登入用的帳號與密碼。手機帳號只能讀取，服務的憑證只能發送，未登入者兩者都不行。重新執行會換掉密碼與憑證。
+手機帳號只能讀取，服務的 Token 只能發送，未登入者兩者都不行。Token 與密碼只顯示一次，遺失時執行 `scripts/setup-notify.sh --rotate` 更換，舊的立即失效，須到後台換上新的 Token。
 
 **使用獨立的 ntfy**
 
-與其他服務共用 ntfy 時，在那個 ntfy 準備兩個帳號：手機帳號對主題 `todo` 只能讀取，服務帳號只能發送，並為服務帳號建立 Token。接著在 `deploy/.env` 填入以下設定，再執行 `docker compose -f deploy/compose.yaml up -d --wait`：
+與其他服務共用 ntfy 時，在那個 ntfy 準備兩個帳號：手機帳號對主題 `todo` 只能讀取，服務帳號只能發送，並為服務帳號建立 Token。
 
-```text
-NextCueX__Ntfy__Url=http://<ntfy 主機的區域網路 IP>:5183
-NextCueX__Ntfy__Topic=todo
-NextCueX__Ntfy__Token=<服務帳號的 Token>
-```
-
-ntfy 在同一台主機時也要填區域網路 IP，因為容器內的 `127.0.0.1` 是容器自己。跨主機時 Token 會以明文經過區域網路，請改用 `https`。
+ntfy 在同一台主機時，網址也要填區域網路 IP，例如 `http://192.168.1.10:5183`，因為容器內的 `127.0.0.1` 是容器自己。
 
 > [!WARNING]
-> 不要設定 `COMPOSE_PROFILES=notify`，也不要執行 `scripts/setup-notify.sh`。兩者都會啟動內建的 ntfy，腳本還會把連線設定改回內建的。
+> 不要設定 `COMPOSE_PROFILES=notify`，也不要執行 `scripts/setup-notify.sh`，兩者都會啟動內建的 ntfy。
 
-#### 2. 讓手機連得到
+#### 2. 在後台設定與測試
+
+在後台開啟**通知設定**：
+
+1. 填入網址、Topic 與 Token，先不勾選「啟用通知」，按**儲存設定**。
+2. 按**測試連線**。這一步只核對伺服器與帳號，不會發布訊息。
+3. 按**傳送測試通知**並確認，會實際發布一則固定內容的通知。
+4. 勾選**啟用通知**後再次儲存，立即生效，不需重新啟動服務。已連線的 AI 客戶端可能要重新整理工具清單，才會看到提醒工具。
+
+| 測試結果 | 意義 |
+|---|---|
+| 測試連線成功 | 帳號有效。**不代表**可以發送到這個 Topic |
+| ntfy 已接受測試通知 | 可以發送。**不代表手機已收到** |
+| 驗證或授權遭拒 | 憑證錯誤，或帳號沒有發送權限。無法分辨是 Cloudflare Access 還是 ntfy 拒絕，兩邊都要核對 |
+| 被要求轉址 | 可能被帶到登入頁，請核對網址與 Access 政策 |
+| 結果未知 | 逾時或回應無法判讀，通知**可能已經送出**，請先查看手機 |
+
+- 測試只使用已儲存的設定，通知停用時也可以執行。每種測試每分鐘最多 5 次。
+- 網址只填到主機與連接埠。`http` 會以明文傳送 Token，只能連到內網位址（含 VPN 常用的 `100.64.0.0/10`），其他位址須使用 `https`。
+- 更換網址的協定、主機或連接埠後，必須重新填寫憑證，舊的不會送往新的伺服器。只更換 Topic 時不需要。
+- 更換目的地後，等待送出與重試中的通知也會改送到新的目的地。建議先停用，測試成功後再啟用。
+- 不會同時送往多個伺服器，失敗時也不會改走其他路徑。
+
+**經由 Cloudflare Access 發送（選用）**
+
+ntfy 的公開網址受 Cloudflare Access 保護時，服務可用服務憑證通過：
+
+1. 在 **Zero Trust → Access controls → Service credentials** 建立 Service Token，記下 Client ID 與 Client Secret。
+2. 在 ntfy 的 Access 應用程式新增動作為 **Service Auth** 的政策，條件選這個 Service Token。動作選 Allow 仍會要求登入。
+3. 在後台勾選「經由 Cloudflare Access 連線」，填入兩個值。只貼上內容，不要包含 `CF-Access-Client-Id:` 等標頭名稱。
+
+網址須使用 `https`，ntfy 的 Token 仍然必填。這裡不需要 Application AUD，也不需要手機的憑證。取消勾選並儲存後，兩個值會一併清除。
+
+#### 3. 讓手機連得到
 
 在 Tunnel 新增另一個公開主機名稱，例如 `ntfy.example.com`，服務位址依通道所在位置填寫：
 
@@ -245,7 +272,7 @@ ntfy 在同一台主機時也要填區域網路 IP，因為容器內的 `127.0.0
 
 使用獨立的 ntfy 時，監聽位址由那個 ntfy 設定，與 `NEXTCUEX_BIND` 無關。
 
-ntfy App 無法通過 Cloudflare Access 的信箱登入，因此這個網址不要套用信箱政策，由 ntfy 的帳號保護。想多加一層時，可在 Access 建立服務憑證與 **Service Auth** 政策，再於 App 的「設定 → 進階 → 自訂標頭」填入 `CF-Access-Client-Id` 與 `CF-Access-Client-Secret`。
+ntfy App 無法通過 Cloudflare Access 的信箱登入，因此這個網址不要套用信箱政策，由 ntfy 的帳號保護。想多加一層時，可為手機另外建立服務憑證與 **Service Auth** 政策，再於 App 的「設定 → 進階 → 自訂標頭」填入 `CF-Access-Client-Id` 與 `CF-Access-Client-Secret`。
 
 確認未登入無法讀取：
 
@@ -253,7 +280,7 @@ ntfy App 無法通過 Cloudflare Access 的信箱登入，因此這個網址不�
 curl -sS -o /dev/null -w '%{http_code}\n' 'https://ntfy.example.com/todo/json?poll=1'    # 應為 403
 ```
 
-#### 3. 設定手機
+#### 4. 設定手機
 
 1. 安裝 ntfy App，在設定的使用者管理新增 `https://ntfy.example.com` 與步驟 1 的手機帳號。
 2. 訂閱主題 `todo`，勾選使用其他伺服器並填入同一網址。
@@ -261,7 +288,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' 'https://ntfy.example.com/todo/json?po
 
 #### 早報與週報
 
-預設關閉。在 `deploy/.env` 設定後，執行 `docker compose -f deploy/compose.yaml up -d --wait` 生效：
+預設關閉，須先在後台啟用通知，否則首次啟動會被拒絕。在 `deploy/.env` 設定後，執行 `docker compose -f deploy/compose.yaml up -d --wait` 生效：
 
 ```text
 NextCueX__Summary__Daily=true      # 每日 08:00，當天的摘要
@@ -275,6 +302,8 @@ NextCueX__Summary__Weekly=true     # 週日 20:00，下週的摘要
 - 每 10 秒檢查一次到期的提醒，送出失敗時以 1 至 15 分鐘的間隔重試。
 - 服務中斷後，24 小時內的提醒會補送並註明原定時間，更早的合併成一則漏送通知。
 - 完成或取消待辦時，未送出的提醒自動停用，重開待辦不會恢復。
+- 在後台停用通知時，提醒與投遞紀錄原樣保留。重新啟用後依上述規則補送，已送出的不會重送，錯過時段的早報與週報略過。
+- 修改設定時正在送出的那一則依原本的結果記錄，下一則才使用新設定。
 - 通知預設只含標題，手機離線期間最多保留三天。
 
 | 狀態 | 意義 |
@@ -285,16 +314,16 @@ NextCueX__Summary__Weekly=true     # 週日 20:00，下週的摘要
 | `Missed` | 超過 24 小時未送出 |
 | `Cancelled` | 已取消，或待辦已結束 |
 
-還原備份後，備份當時尚未送出的提醒會依上述規則再次送出。ntfy 的帳號與訊息不在備份內。內建的 ntfy 遺失時重新執行 `scripts/setup-notify.sh` 即可，獨立的 ntfy 要另外備份。
+還原備份後，備份當時尚未送出的提醒會依上述規則再次送出，請先依[還原](#還原)的步驟隔離核對。ntfy 的帳號與訊息不在備份內。內建的 ntfy 遺失時重新執行 `scripts/setup-notify.sh`，並在後台換上新的 Token，獨立的 ntfy 要另外備份。
 
 #### 停用
 
-使用內建的 ntfy 時先移除容器，獨立的 ntfy 略過這一步。再從 `deploy/.env` 刪除 `COMPOSE_PROFILES` 與 `NextCueX__Ntfy__`、`NextCueX__Summary__` 開頭的設定，最後套用並刪除 Tunnel 的主機名稱：
+在後台的通知設定取消勾選「啟用通知」並儲存，立即生效，設定與既有提醒都會保留。
+
+不再使用內建的 ntfy 時，另外移除容器、刪除 `deploy/.env` 的 `COMPOSE_PROFILES`，並刪除 Tunnel 的主機名稱：
 
 ```bash
-docker compose -f deploy/compose.yaml --profile notify rm -sf ntfy    # 只用於內建的 ntfy
-# 編輯 deploy/.env
-docker compose -f deploy/compose.yaml up -d --wait
+docker compose -f deploy/compose.yaml --profile notify rm -sf ntfy
 ```
 
 </details>
@@ -430,7 +459,7 @@ docker compose --env-file deploy/.env.remote-test -f deploy/compose.yaml down -v
 
 ## 維運
 
-資料放在 `data` 與 `backups` 兩個資料卷，重建容器不受影響。
+資料放在 `data` 與 `backups` 兩個資料卷，通知憑證的金鑰放在 `keys`，重建容器不受影響。
 
 ### 停止與啟動
 
@@ -474,6 +503,33 @@ docker compose -f deploy/compose.yaml cp app:/backups/<檔名> .     # 取出備
 > [!WARNING]
 > 備份與資料在同一台主機，硬碟故障時會一起遺失，系統不會提醒這項風險。建議啟用下方的異機備份。
 
+### 通知金鑰
+
+ntfy 的 Token 與 Cloudflare 的服務憑證加密後存在資料庫，金鑰放在獨立的 `keys` 資料卷，**不包含在上述備份中**。只取得資料庫或備份的人無法解開憑證，但還原到其他主機時就需要金鑰。
+
+第一次在後台儲存通知設定後，請匯出一份，並與資料庫備份分開保存：
+
+```bash
+(umask 077; docker compose -f deploy/compose.yaml exec -T app tar -C /keys -cf - . > nextcuex-keys.tar)
+```
+
+更換憑證時，若現有金鑰已超過 90 天會自動新增一把，請重新匯出。舊金鑰仍用來解密，不可刪除目錄中的檔案。
+
+金鑰遺失或不符時，服務會拒絕啟動，不會改用新的金鑰。停止服務後匯入備份的金鑰：
+
+```bash
+docker compose -f deploy/compose.yaml run --rm -T --entrypoint tar app -C /keys -xf - < nextcuex-keys.tar
+```
+
+沒有金鑰備份時，清除通知憑證並停用通知，服務就能恢復啟動：
+
+```bash
+scripts/admin.sh reset-notifications
+docker compose -f deploy/compose.yaml up -d --wait      # 使用後台時加上 -f deploy/compose.admin.yaml
+```
+
+待辦、提醒、網址與 Topic 都會保留。之後在後台的**通知設定**重填 Token，有使用 Cloudflare Access 時一併重填 Client ID 與 Client Secret，測試成功後再啟用，並重新匯出金鑰。停用期間到期的提醒依[補送規則](#手機提醒選用)處理。
+
 ### 異機備份（選用）
 
 另外送一份備份到其他裝置。主機需安裝 `rsync`。目的地可以是 SSH 位置，或已掛載的網路磁碟（NFS、SMB、SSHFS）內的既有目錄：
@@ -501,14 +557,16 @@ scripts/copy-backups.sh 使用者@主機:目錄/
 | `BACKUP_STALE` | 最近 48 小時沒有成功的備份 |
 | `BACKUP_COPY_STALE` | 曾啟用異機備份，但最近 48 小時沒有送達 |
 | `NOTIFICATION_FAILING` | 有手機通知連續三次未成功，仍在重試 |
+| `NOTIFICATION_ISOLATED` | 通知隔離已開啟，不會送出任何通知 |
 
 ### 還原演練
 
 在獨立的專案還原，不影響正式資料：
 
 ```bash
-# 準備不含通知設定的設定檔，演練環境才不會把提醒再送到手機
-(umask 077; grep -vE '^(COMPOSE_PROFILES|NextCueX__(Ntfy|Summary)__)' deploy/.env > deploy/.env.restore-test)
+# 準備開啟通知隔離的設定檔，演練環境才不會把提醒再送到手機
+(umask 077; grep -vE '^(COMPOSE_PROFILES|NextCueX__(Ntfy__|Summary__|NotificationIsolation))' deploy/.env > deploy/.env.restore-test)
+echo 'NextCueX__NotificationIsolation=true' >> deploy/.env.restore-test
 # 還原並顯示待辦與歷程筆數
 COMPOSE_PROJECT_NAME=nextcuex-test-restore scripts/admin.sh restore <備份檔路徑>
 # 於 5181 埠核對內容
@@ -518,17 +576,33 @@ docker compose -p nextcuex-test-restore -f deploy/compose.yaml down -v
 rm deploy/.env.restore-test
 ```
 
-啟動時的 `NEXTCUEX_ENV_FILE` 與 `COMPOSE_PROFILES=` 都不可省略，否則還原的提醒可能再次送到手機，或啟動另一個 ntfy。
+啟動時的 `NEXTCUEX_ENV_FILE` 與 `COMPOSE_PROFILES=` 都不可省略，否則可能啟動另一個 ntfy，或以沒有隔離的設定啟動。備份包含通知的目的地，因此**一定要開啟通知隔離**，只移除環境設定並不能阻止送出。演練不需要正式的金鑰，也不要匯入。
+
+隔離期間不會送出、測試或消耗任何通知，後台也無法修改或解除，可在 `/api/status` 看到 `NOTIFICATION_ISOLATED`。
+
+### 還原
 
 > [!WARNING]
-> 備份包含客戶端、管理員與操作紀錄。備份之後才停用、刪除或重設的權限與 token，還原後會**再次有效**，管理密碼也會回到當時的內容。
+> 備份包含客戶端、管理員、通知設定與操作紀錄。備份之後才停用、刪除或重設的權限與 token，還原後會**再次有效**，管理密碼與通知目的地也會回到當時的內容。
 
-還原命令會列出備份中的客戶端。還原正式環境時，先停用 Tunnel 等外部入口，再依序：
+還原正式環境時，先停用 Tunnel 等外部入口，再依序：
 
-1. 還原並核對列出的名單。
-2. 管理密碼曾經外洩或忘記時，執行 `scripts/admin.sh admin-password` 重設。
-3. 啟動服務，在後台重新停用、刪除或重設備份之後撤銷過的客戶端。被換下的資料庫仍有當時的操作紀錄，可供對照。
-4. 確認無誤後才恢復外部入口。
+1. 在 `deploy/.env` 加入 `NextCueX__NotificationIsolation=true`。
+2. 執行 `scripts/admin.sh restore <備份檔路徑> --replace`，核對列出的客戶端、通知目的地與待送數量。還原後服務會維持停止。
+
+   備份來自 0.8.0 或更早的版本時沒有通知設定。若 `deploy/.env` 已刪除 `NextCueX__Ntfy__*`，請一併移除 `NextCueX__Summary__*`，否則解除隔離後會拒絕啟動。之後在後台重新設定通知，再加回早報與週報。
+3. 管理密碼曾經外洩或忘記時，執行 `scripts/admin.sh admin-password` 重設。
+4. 以下列命令重建容器，沒有使用後台時省略 `-f deploy/compose.admin.yaml`。**不可使用 `start`**，它不會套用步驟 1 的設定，提醒可能立即送出。
+
+   ```bash
+   docker compose -f deploy/compose.yaml -f deploy/compose.admin.yaml up -d --wait
+   ```
+
+   確認 `/api/status` 的 `warnings` 有 `NOTIFICATION_ISOLATED` 才繼續，再於後台重新停用、刪除或重設備份之後撤銷過的客戶端。被換下的資料庫仍有當時的操作紀錄，可供對照。
+5. 以 `/api/reminders?status=Pending&status=Unknown` 核對待送與仍在重試的提醒，取消已經處理過的。24 小時內的會補送，更早的合併成一則漏送通知。
+6. 換到其他主機時，依[通知金鑰](#通知金鑰)匯入對應的金鑰。
+7. 移除 `NextCueX__NotificationIsolation`，再執行一次步驟 4 的命令，再於後台確認目的地。ntfy 的 Token 或服務憑證在備份之後換過時，請換上目前的內容並測試。
+8. 確認無誤後才恢復外部入口。
 
 ### 升級
 
@@ -539,7 +613,17 @@ git pull
 docker compose -f deploy/compose.yaml up -d --build --wait
 ```
 
-使用後台時，啟動命令要加上 `-f deploy/compose.admin.yaml`。
+使用後台時，啟動命令要加上 `-f deploy/compose.admin.yaml`。以下兩段都適用時，可在同一次升級完成。
+
+**由 0.8.0 或更早的版本升級**時，手機通知的設定會從 `deploy/.env` 移到資料庫：
+
+1. 升級前另外保留一份 `deploy/.env`，權限設為 `600`，回退時會用到。
+2. 保留原有的 `NextCueX__Ntfy__*`，依上面的步驟升級。服務會先自動備份再移入，網址、Topic、Token 與啟用狀態都不變，Cloudflare Access 預設關閉。設定有誤或金鑰無法保存時不會移入，服務拒絕啟動，可在日誌看到原因。
+3. 在後台的**通知設定**測試連線。
+4. 刪除 `deploy/.env` 的 `NextCueX__Ntfy__*` 並重建容器，再測試一次。`COMPOSE_PROFILES` 與 `NextCueX__Summary__*` 要保留。
+5. 依[通知金鑰](#通知金鑰)匯出金鑰。
+
+升級時沒有 `NextCueX__Ntfy__*` 就會標記為停用，之後再加入也不會生效，須改由後台設定。
 
 **由 0.7.1 或更早的版本升級**時，客戶端會從 `deploy/.env` 移到資料庫：
 
@@ -558,7 +642,10 @@ scripts/admin.sh restore <升級前的備份檔名> --replace
 docker compose -f deploy/compose.yaml up -d --wait --no-build
 ```
 
-回到 0.7.1 或更早的版本時，還要換回升級前的 `deploy/.env`，並先移除其中在升級後已撤銷的客戶端，否則會再次有效。之後要重新升級，也是從這份設定匯入。
+回到 0.8.0 或更早的版本時，還要換回升級前的 `deploy/.env`，之後要重新升級也是從這份設定匯入。啟動前請先核對：
+
+- 0.8.0 與更早的版本不支援以 Cloudflare Access 發送，也不支援通知隔離，請確認 `NextCueX__Ntfy__*` 是仍可使用的連線，或先移除以停用通知。
+- 回到 0.7.1 或更早的版本時，先移除其中在升級後已撤銷的客戶端，否則會再次有效。
 
 `--replace` 會將換下的資料庫移到資料卷的 `/data/replaced/`，不會刪除。升級後才新增的內容不在備份中，可取出該檔案，依「還原演練」查看：
 
@@ -686,7 +773,7 @@ api -X PATCH http://127.0.0.1:5180/api/tasks/1 -d '{"requestId":"demo-2","expect
 api http://127.0.0.1:5180/api/tasks/1/status -d '{"requestId":"demo-3","expectedVersion":2,"status":"Done"}'
 api -G http://127.0.0.1:5180/api/tasks --data-urlencode 'q=憑證'
 api 'http://127.0.0.1:5180/api/summary?range=week'
-# 以下需要先啟用手機提醒，taskId 改為未完成的待辦編號
+# 以下需要先在後台啟用手機通知，taskId 改為未完成的待辦編號
 api http://127.0.0.1:5180/api/reminders -d '{"requestId":"demo-4","taskId":2,"remindAt":"2026-12-25T08:00:00+08:00"}'
 api -X PATCH http://127.0.0.1:5180/api/reminders/1 -d '{"requestId":"demo-5","expectedVersion":1,"cancel":true}'
 ```
@@ -714,7 +801,7 @@ dotnet build --configuration Release --no-restore
 playwright=tests/NextCueX.Tests/bin/Release/net10.0/.playwright
 $playwright/node/linux-x64/node $playwright/package/cli.js install --with-deps chromium
 dotnet test --configuration Release --no-build
-scripts/deploy-test.sh      # 以假資料驗證容器部署、匯入、後台、還原、升級與回退、清除與手機通知，約 4 分鐘，需要 jq
+scripts/deploy-test.sh      # 以假資料驗證容器部署、匯入、後台、還原、升級與回退、清除與手機通知，約 6 分鐘，需要 jq
 ```
 
 不使用容器啟動：
@@ -727,7 +814,7 @@ export NextCueX__Clients__0__Access=ReadWrite
 dotnet run --project src/NextCueX.Host --configuration Release --no-build
 ```
 
-token 也可改用 secret 檔，以 `NextCueX__Clients__0__TokenFile` 指定路徑並移除 `Token`。備份預設放在資料庫旁的 `backups` 目錄，可用 `NextCueX__BackupPath` 指定。
+token 也可改用 secret 檔，以 `NextCueX__Clients__0__TokenFile` 指定路徑並移除 `Token`。備份與通知金鑰預設放在資料庫旁的 `backups` 與 `keys` 目錄，可用 `NextCueX__BackupPath` 與 `NextCueX__KeyPath` 指定。
 
 PR 會執行建置與測試，目標為 `main` 的 PR 另外執行部署驗收。
 

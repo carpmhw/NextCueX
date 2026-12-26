@@ -185,6 +185,40 @@ namespace NextCueX.Infrastructure.Migrations
                     b.ToTable("Deliveries");
                 });
 
+            modelBuilder.Entity("NextCueX.Core.NotificationChannel", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("AccessClientId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AccessClientSecret")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("AccessEnabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Token")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Topic")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Url")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("NotificationSettings");
+                });
+
             modelBuilder.Entity("NextCueX.Core.Reminder", b =>
                 {
                     b.Property<int>("Id")
@@ -396,6 +430,20 @@ namespace NextCueX.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("ClientSetups");
+                });
+
+            modelBuilder.Entity("NextCueX.Infrastructure.NotificationSetup", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("CompletedAtUtc")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("NotificationSetups");
                 });
 
             modelBuilder.Entity("NextCueX.Core.Delivery", b =>

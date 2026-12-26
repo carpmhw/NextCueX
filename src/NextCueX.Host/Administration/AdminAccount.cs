@@ -64,8 +64,7 @@ public sealed class AdminAccount(UserManager<IdentityUser> users)
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<NextCueXDbContext>();
-        Database.RejectNewer(db);
-        db.Database.Migrate();
+        new BackupStore(paths, clock).Upgrade(db);
         using var transaction = db.Database.BeginTransaction();
         change(scope.ServiceProvider.GetRequiredService<AdminAccount>()).GetAwaiter().GetResult();
         db.AuditEntries.Add(new() { OccurredAtUtc = LocalTime.Now(clock).Utc, Action = action, Target = AuditEntry.Admin });

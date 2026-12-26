@@ -1,5 +1,6 @@
 import { api, onUnauthorized, session } from './js/api.js';
 import { renderClients } from './js/clients.js';
+import { renderNotifications } from './js/notifications.js';
 import { renderAccount, renderHistory, renderLogin, renderOverview } from './js/pages.js';
 import { $, dismiss, el, notify } from './js/ui.js';
 
@@ -19,6 +20,7 @@ async function render() {
   let list;
   if (!state.signedIn) renderLogin(page, signedIn);
   else if (link.hash === '#history') await renderHistory(page);
+  else if (link.hash === '#notifications') await renderNotifications(page, render);
   else if (link.hash === '#account') renderAccount(page, () => leave('密碼已更新，請以新密碼登入。'));
   else {
     list = await api('GET', '/clients');

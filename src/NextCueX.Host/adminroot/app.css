@@ -109,6 +109,14 @@ dd { margin: .125rem 0 .75rem; font-weight: 550; }
 /* 表單與對話框 */
 label { display: grid; gap: .375rem; margin-top: 1rem; font-weight: 550; }
 label > :is(input, select) { width: 100%; font-weight: 400; }
+label small { display: inline; }
+.check { display: flex; align-items: center; min-height: 2.75rem; cursor: pointer; }
+.check input { flex: none; width: 1.25rem; min-height: 1.25rem; margin: 0; accent-color: var(--green); }
+fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+legend { padding: 0; font-size: 1.1875rem; font-weight: 700; }
+fieldset > .primary { margin-top: 1.25rem; }
+.masked { -webkit-text-security: disc; } /* 不用 password 型別，瀏覽器才不會詢問是否儲存，或填入管理員密碼 */
+.result:not(:empty) { margin-top: 1rem; padding: .625rem .9375rem; background: var(--mint); color: var(--ink); border-radius: 8px; }
 .error { font-weight: 600; }
 .error:not(:empty) { margin-top: 1rem; }
 .field .error:not(:empty) { margin-top: .375rem; font-size: .875rem; }

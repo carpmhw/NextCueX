@@ -93,12 +93,25 @@ public sealed class TestApp : IDisposable
         return app;
     }
 
-    /// <summary>找出目前沒有使用的連接埠。</summary>
+    static int _lastPort = 20000 + Environment.ProcessId % 10000;
+
+    /// <summary>找出目前沒有使用的連接埠。避開系統自動配發的範圍（Linux 由 32768 起），否則啟動前可能被其他測試的連線占用。</summary>
     static int FreePort()
     {
-        using var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        probe.Start();
-        return ((IPEndPoint)probe.LocalEndpoint).Port;
+        while (true)
+        {
+            var port = Interlocked.Increment(ref _lastPort);
+            using var probe = new System.Net.Sockets.TcpListener(IPAddress.Any, port);
+            try
+            {
+                probe.Start();
+                return port;
+            }
+            catch (System.Net.Sockets.SocketException)
+            {
+                // 已有其他程式使用，改試下一個
+            }
+        }
     }
 
     public const string AdminPassword = "測試密碼-correct-horse";
@@ -203,6 +216,28 @@ public sealed class TestApp : IDisposable
         await using var scope = _factory!.Services.CreateAsyncScope();
         return await action(scope.ServiceProvider.GetRequiredService<ClientService>());
     }
+
+    /// <summary>以管理服務修改或測試通知設定，與後台呼叫相同的入口。</summary>
+    public async Task<T> Notify<T>(Func<NotificationService, Task<T>> action)
+    {
+        await using var scope = _factory!.Services.CreateAsyncScope();
+        return await action(scope.ServiceProvider.GetRequiredService<NotificationService>());
+    }
+
+    /// <summary>修改通知設定，自動附上目前的版本。</summary>
+    public Task<NotificationView> Configure(bool? enabled = null, string? url = null, string? topic = null, string? token = null,
+        bool? access = null, string? id = null, string? secret = null) => Notify(async service =>
+        await service.UpdateAsync(new(NewId(), (await service.GetAsync(default)).Version, enabled, url, topic, token, access, id, secret), default));
+
+    /// <summary>移除部署設定中的 Client 與通知後重新啟動，代表移轉完成後的正式環境。</summary>
+    public void RestartMigrated()
+    {
+        Settings = [.. Settings.Where(s => !s.Key.StartsWith("NextCueX:Ntfy"))];
+        RestartWithoutClients();
+    }
+
+    /// <summary>通知憑證的金鑰目錄。</summary>
+    public string KeyPath => Paths.Keys;
 
     /// <summary>依名稱取得目前的 Client 設定。</summary>
     public async Task<ClientView> Client(string name) => (await Manage(clients => clients.ListAsync(default))).Items.Single(c => c.Name == name);

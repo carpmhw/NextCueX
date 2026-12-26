@@ -10,7 +10,7 @@ namespace NextCueX.Infrastructure;
 /// 同一時間只可有一個執行個體，由背景排程依序呼叫。
 /// </summary>
 public sealed class NotificationDispatcher(
-    NextCueXDbContext db, TaskService tasks, NtfyNotifier notifier, NotificationOptions options, TimeProvider clock, ILogger<NotificationDispatcher> logger)
+    NextCueXDbContext db, TaskService tasks, NtfyNotifier notifier, ICredentialProtector protector, NotificationOptions options, TimeProvider clock, ILogger<NotificationDispatcher> logger)
 {
     /// <summary>提醒在這段時間內補送，更早的只列入漏送通知。</summary>
     static readonly TimeSpan CatchUp = TimeSpan.FromHours(24);
@@ -21,25 +21,31 @@ public sealed class NotificationDispatcher(
     static readonly TimeOnly DailyAt = new(8, 0);
     static readonly TimeOnly WeeklyAt = new(20, 0);
 
-    // 執行一輪：先排定，再逐一送出。
+    // 執行一輪：先排定，再逐一送出。停用或隔離期間完全不處理，既有的提醒與投遞原樣保留，恢復後依補送規則處理。
     public async Task RunAsync(CancellationToken ct)
     {
-        await PlanAsync(ct);
+        if (options.Isolated || !await PlanAsync(ct))
+            return;
         var (now, _) = LocalTime.Now(clock);
         var due = await db.Deliveries.Where(d => d.NextAttemptAtUtc <= now).OrderBy(d => d.Id).Select(d => d.Id).ToListAsync(ct);
         foreach (var id in due)
-            await SendAsync(id, ct);
+        {
+            if (!await SendAsync(id, ct))
+                return;
+        }
     }
 
     // 是否有通知連續三次未成功且仍在重試。通知本身送不出去，只能由服務狀態告知。
     public static Task<bool> IsFailingAsync(NextCueXDbContext db, CancellationToken ct) =>
         db.Deliveries.AnyAsync(d => d.NextAttemptAtUtc != null && d.Attempts >= 3, ct);
 
-    // 將到期的提醒與摘要轉成投遞紀錄。投遞鍵唯一，因此每次排程最多一筆。
-    async Task PlanAsync(CancellationToken ct)
+    // 將到期的提醒與摘要轉成投遞紀錄。投遞鍵唯一，因此每次排程最多一筆。通知停用時回傳 false。
+    async Task<bool> PlanAsync(CancellationToken ct)
     {
         db.ChangeTracker.Clear();
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        if (!(await ReadChannelAsync(ct)).Enabled)
+            return false;
         var (now, today) = LocalTime.Now(clock);
         var cutoff = now - CatchUp;
 
@@ -75,7 +81,11 @@ public sealed class NotificationDispatcher(
             await PlanSummaryAsync(DeliveryKind.Weekly, today, WeeklyAt, now, ct);
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
+        return true;
     }
+
+    // 讀取最新提交的通知設定。須在交易內呼叫，開關、目的地與憑證才會是同一個版本。
+    Task<NotificationChannel> ReadChannelAsync(CancellationToken ct) => db.NotificationSettings.AsNoTracking().SingleAsync(ct);
 
     // 在時段內且當天尚未排定時，新增一次摘要。
     async Task PlanSummaryAsync(DeliveryKind kind, DateOnly today, TimeOnly time, DateTime now, CancellationToken ct)
@@ -87,12 +97,18 @@ public sealed class NotificationDispatcher(
     }
 
     // 送出一筆。連線期間不持有資料庫交易，使用者的操作才不會被通知服務拖住。
-    async Task SendAsync(int id, CancellationToken ct)
+    // 開始前重新讀取設定，已停用時不領取並回傳 false；開始後的變更不影響這一筆的結算。
+    async Task<bool> SendAsync(int id, CancellationToken ct)
     {
+        NotificationTarget target;
         string key, title, message;
         DeliveryStatus previous;
         await using (var transaction = await db.Database.BeginTransactionAsync(ct))
         {
+            var channel = await ReadChannelAsync(ct);
+            if (!channel.Enabled)
+                return false;
+            target = channel.Open(protector)!; // 須早於領取，無法解密時才不會消耗嘗試次數
             var (delivery, reminder) = await LoadAsync(id, ct);
             var (now, _) = LocalTime.Now(clock);
             if (await ComposeAsync(delivery, reminder, now, ct) is not { } content)
@@ -100,7 +116,7 @@ public sealed class NotificationDispatcher(
                 delivery.Stop();
                 await db.SaveChangesAsync(ct);
                 await transaction.CommitAsync(ct);
-                return;
+                return true;
             }
             (key, previous, (title, message)) = (delivery.Key, delivery.Status, content);
             delivery.Begin(now);
@@ -109,7 +125,7 @@ public sealed class NotificationDispatcher(
             await transaction.CommitAsync(ct);
         }
 
-        var (outcome, error) = await notifier.SendAsync(key, title, message, ct);
+        var (outcome, error) = await notifier.SendAsync(target, key, title, message, ct);
         var status = outcome switch
         {
             SendOutcome.Sent => DeliveryStatus.Sent,
@@ -142,6 +158,7 @@ public sealed class NotificationDispatcher(
             else
                 logger.LogWarning("通知{Result}：{Key}，第 {Attempts} 次，{Error}", outcome == SendOutcome.Unknown ? "結果未知" : "未送出", key, delivery.Attempts, error);
         }
+        return true;
     }
 
     // 在交易內重新讀取，不沿用先前追蹤的舊內容。

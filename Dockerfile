@@ -15,7 +15,7 @@ RUN dotnet publish src/NextCueX.Host --configuration Release --no-restore -p:Ver
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-alpine
 # 基底映像不含時區資料，缺少時無法換算 Asia/Taipei。健康檢查使用內建的 BusyBox wget。
 RUN apk add --no-cache tzdata \
-    && install -d -o "$APP_UID" -g "$APP_UID" -m 700 /data /backups
+    && install -d -o "$APP_UID" -g "$APP_UID" -m 700 /data /backups /keys
 WORKDIR /app
 COPY --from=build /app ./
 # 容器內須監聽所有介面，對外只由 Compose 發布到 127.0.0.1。
@@ -23,7 +23,8 @@ ENV Urls=http://0.0.0.0:5180 \
     ASPNETCORE_HTTP_PORTS= \
     DOTNET_EnableDiagnostics=0 \
     NextCueX__DatabasePath=/data/nextcuex.db \
-    NextCueX__BackupPath=/backups
+    NextCueX__BackupPath=/backups \
+    NextCueX__KeyPath=/keys
 USER $APP_UID
 EXPOSE 5180
 ENTRYPOINT ["dotnet", "NextCueX.Host.dll"]

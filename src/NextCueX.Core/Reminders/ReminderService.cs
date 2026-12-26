@@ -1,18 +1,15 @@
 namespace NextCueX.Core;
 
-/// <summary>通知功能的開關。未設定通知管道時不可建立提醒，避免使用者以為會收到。</summary>
-public sealed record NotificationOptions(bool Enabled, bool DailySummary = false, bool WeeklySummary = false);
-
 /// <summary>提醒的命令與查詢，REST 與 MCP 共用。實際送出由背景排程負責。</summary>
-public sealed class ReminderService(ITaskStore store, NotificationOptions options, TimeProvider clock)
+public sealed class ReminderService(ITaskStore store, NotificationState notifications, TimeProvider clock)
 {
     // 替未結束的待辦新增提醒，不改動待辦本身。
-    public Task<ReminderResult> CreateAsync(CreateReminder command, CancellationToken ct)
+    public async Task<ReminderResult> CreateAsync(CreateReminder command, CancellationToken ct)
     {
-        RequireEnabled();
+        await RequireEnabledAsync(ct);
         var taskId = command.TaskId ?? throw TodoException.Invalid("缺少 taskId。");
         var at = LocalTime.ParseInstant(command.RemindAt, "remindAt") ?? throw TodoException.Invalid("缺少 remindAt。");
-        return WriteAsync(command.RequestId, "reminder-create", null, new { taskId, at }, async (session, now) =>
+        return await WriteAsync(command.RequestId, "reminder-create", null, new { taskId, at }, async (session, now) =>
         {
             var task = await session.FindTaskAsync(taskId, ct) ?? throw TaskService.NotFound(taskId);
             var reminder = new Reminder { TaskId = taskId, CreatedAtUtc = now };
@@ -22,16 +19,16 @@ public sealed class ReminderService(ITaskStore store, NotificationOptions option
     }
 
     // 改期或取消，兩者擇一。取消不受通知開關影響，停用通知後仍可整理舊提醒。
-    public Task<ReminderResult> UpdateAsync(int id, UpdateReminder command, CancellationToken ct)
+    public async Task<ReminderResult> UpdateAsync(int id, UpdateReminder command, CancellationToken ct)
     {
         var at = LocalTime.ParseInstant(command.RemindAt, "remindAt");
         var cancel = command.Cancel == true;
         if (at is not null == cancel)
             throw TodoException.Invalid("remindAt 與 cancel 須擇一提供。");
         if (!cancel)
-            RequireEnabled();
+            await RequireEnabledAsync(ct);
         var expected = command.ExpectedVersion ?? throw TodoException.Invalid("缺少 expectedVersion。");
-        return WriteAsync(command.RequestId, "reminder-update", id, new { expected, at, cancel }, async (session, now) =>
+        return await WriteAsync(command.RequestId, "reminder-update", id, new { expected, at, cancel }, async (session, now) =>
         {
             var reminder = await session.FindReminderAsync(id, ct)
                 ?? throw new TodoException(TodoErrorKind.NotFound, "REMINDER_NOT_FOUND", $"找不到編號 {id} 的提醒。");
@@ -90,10 +87,10 @@ public sealed class ReminderService(ITaskStore store, NotificationOptions option
         reminder.Schedule(at, now);
     }
 
-    // 沒有通知管道時拒絕設定時間。
-    void RequireEnabled()
+    // 沒有通知管道時拒絕設定時間。每次都重新確認，後台的變更才會立即生效。
+    async Task RequireEnabledAsync(CancellationToken ct)
     {
-        if (!options.Enabled)
+        if (!await notifications.IsEnabledAsync(ct))
             throw new TodoException(TodoErrorKind.Conflict, "REMINDERS_DISABLED", "尚未設定通知管道，無法建立提醒。");
     }
 }

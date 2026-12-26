@@ -23,6 +23,15 @@ public sealed class SqliteClientStore(NextCueXDbContext db) : IClientStore
         await db.SaveChangesAsync();
     }
 
+    // 受理時已提交，因此只更新結果欄位。兩者同成同敗，重送讀到的結果才會與紀錄一致。
+    public async Task CompleteAsync(string requestId, string responseJson, int auditId, string result)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        await db.AdminRequests.Where(r => r.RequestId == requestId).ExecuteUpdateAsync(set => set.SetProperty(r => r.ResponseJson, responseJson));
+        await db.AuditEntries.Where(e => e.Id == auditId).ExecuteUpdateAsync(set => set.SetProperty(e => e.Result, result));
+        await transaction.CommitAsync();
+    }
+
     // 直接更新單一欄位，不讀取也不影響版本。同一秒內的重複請求不必再寫。
     public Task TouchAsync(int id, DateTime nowUtc, CancellationToken ct) =>
         db.Clients.Where(c => c.Id == id && (c.LastAccessAtUtc == null || c.LastAccessAtUtc < nowUtc))
@@ -53,6 +62,9 @@ public sealed class SqliteClientStore(NextCueXDbContext db) : IClientStore
 
         // 待辦歷程只保存名稱，沒有外部鍵，因此刪除不影響舊紀錄。
         public void Remove(Client client) => db.Clients.Remove(client);
+
+        // 服務啟動時已建立這一筆，因此必定存在。
+        public Task<NotificationChannel> GetNotificationsAsync(CancellationToken ct) => db.NotificationSettings.SingleAsync(ct);
 
         // 寫入紀錄與請求結果後提交，與先前的異動同成同敗。
         public async Task CommitAsync(AuditEntry entry, RequestRecord request, CancellationToken ct)

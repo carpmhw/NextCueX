@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
 using NextCueX.Core;
 
 namespace NextCueX.Infrastructure;
@@ -39,6 +40,15 @@ public sealed partial class BackupStore(StoragePaths paths, TimeProvider clock)
             File.Delete(partial);
         }
         return new(target, now, label);
+    }
+
+    // 套用尚未執行的遷移。已有資料時先備份，因為升級後舊映像無法再開啟。所有會升級結構的入口都須經過這裡。
+    public void Upgrade(NextCueXDbContext db)
+    {
+        Database.RejectNewer(db);
+        if (db.Database.GetPendingMigrations().Any() && db.Database.GetAppliedMigrations().Any())
+            Create("pre-upgrade");
+        db.Database.Migrate();
     }
 
     // 由新到舊列出備份。
