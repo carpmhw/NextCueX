@@ -120,12 +120,31 @@ MCP 端點為 `http://127.0.0.1:5180/mcp`（Streamable HTTP），使用與 REST 
 
 #### 1. 啟用
 
+依 ntfy 的位置選擇一種，不要同時使用。
+
+**使用內建的 ntfy**
+
 ```bash
 scripts/setup-notify.sh                                    # 啟動 ntfy、建立帳號，並寫入 deploy/.env
 docker compose -f deploy/compose.yaml up -d --wait
 ```
 
 腳本會顯示手機登入用的帳號與密碼。手機帳號只能讀取，服務的憑證只能發送，未登入者兩者都不行。重新執行會換掉密碼與憑證。
+
+**使用獨立的 ntfy**
+
+與其他服務共用 ntfy 時，在那個 ntfy 準備兩個帳號：手機帳號對主題 `todo` 只能讀取，服務帳號只能發送，並為服務帳號建立 Token。接著在 `deploy/.env` 填入以下設定，再執行 `docker compose -f deploy/compose.yaml up -d --wait`：
+
+```text
+NextCueX__Ntfy__Url=http://<ntfy 主機的區域網路 IP>:5183
+NextCueX__Ntfy__Topic=todo
+NextCueX__Ntfy__Token=<服務帳號的 Token>
+```
+
+ntfy 在同一台主機時也要填區域網路 IP，因為容器內的 `127.0.0.1` 是容器自己。跨主機時 Token 會以明文經過區域網路，請改用 `https`。
+
+> [!WARNING]
+> 不要設定 `COMPOSE_PROFILES=notify`，也不要執行 `scripts/setup-notify.sh`。兩者都會啟動內建的 ntfy，腳本還會把連線設定改回內建的。
 
 #### 2. 讓手機連得到
 
@@ -135,6 +154,8 @@ docker compose -f deploy/compose.yaml up -d --wait
 |---|---|
 | 同一台主機，直接執行 | `http://127.0.0.1:5183` |
 | 其他主機，或在容器內執行 | `http://<服務主機的區域網路 IP>:5183`，並在 `deploy/.env` 設定 `NEXTCUEX_BIND=0.0.0.0` |
+
+使用獨立的 ntfy 時，監聽位址由那個 ntfy 設定，與 `NEXTCUEX_BIND` 無關。
 
 ntfy App 無法通過 Cloudflare Access 的信箱登入，因此這個網址不要套用信箱政策，由 ntfy 的帳號保護。想多加一層時，可在 Access 建立服務憑證與 **Service Auth** 政策，再於 App 的「設定 → 進階 → 自訂標頭」填入 `CF-Access-Client-Id` 與 `CF-Access-Client-Secret`。
 
@@ -146,7 +167,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' 'https://ntfy.example.com/todo/json?po
 
 #### 3. 設定手機
 
-1. 安裝 ntfy App，在設定的使用者管理新增 `https://ntfy.example.com` 與步驟 1 的帳號。
+1. 安裝 ntfy App，在設定的使用者管理新增 `https://ntfy.example.com` 與步驟 1 的手機帳號。
 2. 訂閱主題 `todo`，勾選使用其他伺服器並填入同一網址。
 3. 允許通知，並將 ntfy 排除在電池最佳化之外，否則手機休眠時可能延遲。
 
@@ -176,14 +197,14 @@ NextCueX__Summary__Weekly=true     # 週日 20:00，下週的摘要
 | `Missed` | 超過 24 小時未送出 |
 | `Cancelled` | 已取消，或待辦已結束 |
 
-還原備份後，備份當時尚未送出的提醒會依上述規則再次送出。ntfy 的帳號與訊息不在備份內，遺失時重新執行 `scripts/setup-notify.sh` 即可。
+還原備份後，備份當時尚未送出的提醒會依上述規則再次送出。ntfy 的帳號與訊息不在備份內。內建的 ntfy 遺失時重新執行 `scripts/setup-notify.sh` 即可，獨立的 ntfy 要另外備份。
 
 #### 停用
 
-先移除 ntfy 容器，再從 `deploy/.env` 刪除 `COMPOSE_PROFILES` 與 `NextCueX__Ntfy__`、`NextCueX__Summary__` 開頭的設定，最後套用並刪除 Tunnel 的主機名稱：
+使用內建的 ntfy 時先移除容器，獨立的 ntfy 略過這一步。再從 `deploy/.env` 刪除 `COMPOSE_PROFILES` 與 `NextCueX__Ntfy__`、`NextCueX__Summary__` 開頭的設定，最後套用並刪除 Tunnel 的主機名稱：
 
 ```bash
-docker compose -f deploy/compose.yaml --profile notify rm -sf ntfy
+docker compose -f deploy/compose.yaml --profile notify rm -sf ntfy    # 只用於內建的 ntfy
 # 編輯 deploy/.env
 docker compose -f deploy/compose.yaml up -d --wait
 ```
@@ -195,7 +216,7 @@ docker compose -f deploy/compose.yaml up -d --wait
 在家中區域網路以手機瀏覽、搜尋、新增與編輯待辦，與 AI 使用同一份資料。預設關閉，只在 `NextCueX__AllowedOrigins` 列出的網址提供。
 
 > [!WARNING]
-> 區域網路連線使用未加密的 HTTP，token 會以明文傳送，只適合可信任的網路。不要將公開網址加入 `NextCueX__AllowedOrigins`。已啟用手機提醒時，`NEXTCUEX_BIND=0.0.0.0` 也會開放 ntfy 的埠，仍由 ntfy 帳號保護。
+> 區域網路連線使用未加密的 HTTP，token 會以明文傳送，只適合可信任的網路。不要將公開網址加入 `NextCueX__AllowedOrigins`。使用內建的 ntfy 時，`NEXTCUEX_BIND=0.0.0.0` 也會開放它的埠，仍由 ntfy 帳號保護。
 
 <details>
 <summary><b>設定步驟與使用方式</b></summary>
@@ -383,15 +404,18 @@ scripts/copy-backups.sh 使用者@主機:目錄/
 在獨立的專案還原，不影響正式資料：
 
 ```bash
+# 準備不含通知設定的設定檔，演練環境才不會把提醒再送到手機
+(umask 077; grep -vE '^(COMPOSE_PROFILES|NextCueX__(Ntfy|Summary)__)' deploy/.env > deploy/.env.restore-test)
 # 還原並顯示待辦與歷程筆數
 COMPOSE_PROJECT_NAME=nextcuex-test-restore scripts/admin.sh restore <備份檔路徑>
 # 於 5181 埠核對內容
-COMPOSE_PROFILES= NEXTCUEX_PORT=5181 docker compose -p nextcuex-test-restore -f deploy/compose.yaml up -d --wait
+NEXTCUEX_ENV_FILE=.env.restore-test COMPOSE_PROFILES= NEXTCUEX_PORT=5181 docker compose -p nextcuex-test-restore -f deploy/compose.yaml up -d --wait
 # 結束後刪除演練環境，不可省略 -p
 docker compose -p nextcuex-test-restore -f deploy/compose.yaml down -v
+rm deploy/.env.restore-test
 ```
 
-清空 `COMPOSE_PROFILES` 是為了不啟動 ntfy，演練環境因此不會把提醒送到手機。
+啟動時的 `NEXTCUEX_ENV_FILE` 與 `COMPOSE_PROFILES=` 都不可省略，否則還原的提醒可能再次送到手機，或啟動另一個 ntfy。
 
 ### 升級
 
@@ -475,7 +499,7 @@ docker compose -f deploy/compose.yaml exec app rm /backups/<檔名>
 
 若顯示尚未重整，代表磁碟空間不足等原因使舊內容仍留在檔案中，排除後執行 `scripts/admin.sh compact`。
 
-已啟用手機提醒時，ntfy 最多保留三天的通知標題，可清空後重新啟動。手機上的通知須自行刪除：
+已啟用手機提醒時，ntfy 最多保留三天的通知標題，可清空後重新啟動。手機上的通知須自行刪除。使用獨立的 ntfy 時改在它的部署目錄執行，會一併清除其他服務的訊息：
 
 ```bash
 docker compose -f deploy/compose.yaml exec ntfy sh -c 'rm -f /var/lib/ntfy/cache.db*'
