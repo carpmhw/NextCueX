@@ -2,6 +2,16 @@
   "version": 1,
   "dependencies": {
     "net10.0": {
+      "Microsoft.AspNetCore.Identity.EntityFrameworkCore": {
+        "type": "Direct",
+        "requested": "[10.0.16, )",
+        "resolved": "10.0.16",
+        "contentHash": "859VhjdIrQRdvf/cLsPyCdGDKj9M4HjqgjXuHgXPAkmjOLqCldM6ChyOIz+HATU/+Cr1KKS66iLaY4l5tFe4NQ==",
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore.Relational": "10.0.16",
+          "Microsoft.Extensions.Identity.Stores": "10.0.16"
+        }
+      },
       "Microsoft.EntityFrameworkCore.Sqlite": {
         "type": "Direct",
         "requested": "[10.0.16, )",
@@ -15,6 +25,19 @@
           "Microsoft.Extensions.Logging": "10.0.16",
           "SQLitePCLRaw.bundle_e_sqlite3": "2.1.14",
           "SQLitePCLRaw.core": "2.1.14"
+        }
+      },
+      "Microsoft.AspNetCore.Cryptography.Internal": {
+        "type": "Transitive",
+        "resolved": "10.0.16",
+        "contentHash": "Q8BOnctMilFiSe0cEXqxfGzG1JWW5/gt9msgMHS+UnB4KoCBafNKJXW+HXfDlwsUq4pmL+scJUhOAIm8ppqHzQ=="
+      },
+      "Microsoft.AspNetCore.Cryptography.KeyDerivation": {
+        "type": "Transitive",
+        "resolved": "10.0.16",
+        "contentHash": "sBoRUsvKgyhUGC3SMZQ2Tit6qrv2JkNWwu1TwAGX1HNc/708t2d6tJmTj81S1ZdALnl8gBUUoO6mh+MzCbGIxA==",
+        "dependencies": {
+          "Microsoft.AspNetCore.Cryptography.Internal": "10.0.16"
         }
       },
       "Microsoft.Data.Sqlite.Core": {
@@ -91,12 +114,30 @@
           "Microsoft.Extensions.Primitives": "10.0.16"
         }
       },
+      "Microsoft.Extensions.Configuration": {
+        "type": "Transitive",
+        "resolved": "10.0.16",
+        "contentHash": "JzWFv0nL69Mh1qlW5CxUjxpRvCmLzAorXPfcbcBvtx5QThicCZFWjNAqrGYad5h6C906lfL/7zc/WWtT7Na3LQ==",
+        "dependencies": {
+          "Microsoft.Extensions.Configuration.Abstractions": "10.0.16",
+          "Microsoft.Extensions.Primitives": "10.0.16"
+        }
+      },
       "Microsoft.Extensions.Configuration.Abstractions": {
         "type": "Transitive",
         "resolved": "10.0.16",
         "contentHash": "v/yNkEOxCtEZZ4BwirjeqhdAW5pM9XuwApYMtrxkfe02ebgAdA6puBA2LBPik9iWC8fE5HPfmnlBgmgJZSMO0A==",
         "dependencies": {
           "Microsoft.Extensions.Primitives": "10.0.16"
+        }
+      },
+      "Microsoft.Extensions.Configuration.Binder": {
+        "type": "Transitive",
+        "resolved": "10.0.16",
+        "contentHash": "SjduvMkbc8tOVOLxsHwpouUhz4DFQQwyEgdW3u0oVz5bL2vBocUxY4flOzemFV/KTx+Hk+daPjmlbwa5OnQHjg==",
+        "dependencies": {
+          "Microsoft.Extensions.Configuration": "10.0.16",
+          "Microsoft.Extensions.Configuration.Abstractions": "10.0.16"
         }
       },
       "Microsoft.Extensions.DependencyInjection": {
@@ -116,6 +157,46 @@
         "type": "Transitive",
         "resolved": "10.0.16",
         "contentHash": "MTCvZDWqNy4bLfR2fHpndBnbBEz518Ptme0rpIZC1RFY1j5juGv8TLjk8JDlpF1s424bqza/50aGfPTOQqR/1g=="
+      },
+      "Microsoft.Extensions.Diagnostics": {
+        "type": "Transitive",
+        "resolved": "10.0.16",
+        "contentHash": "UQ/Okk8xCWC2vYfS5ODcY60A0RVgK79SoJuU58XCcqU77BrjfZdLOr6nwvs3VoSfaFG+TU6sWwfFNlv2TrS9pg==",
+        "dependencies": {
+          "Microsoft.Extensions.Configuration": "10.0.16",
+          "Microsoft.Extensions.Diagnostics.Abstractions": "10.0.16",
+          "Microsoft.Extensions.Options.ConfigurationExtensions": "10.0.16"
+        }
+      },
+      "Microsoft.Extensions.Diagnostics.Abstractions": {
+        "type": "Transitive",
+        "resolved": "10.0.16",
+        "contentHash": "z2Xs4vOvYF2ptS0joJFza6VyOZDe8AuN+9q+e45UBvseXQmtOfr4Zjjofde2EkhqRpI2nRIGqDkr1F6cm+IEhQ==",
+        "dependencies": {
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.16",
+          "Microsoft.Extensions.Options": "10.0.16"
+        }
+      },
+      "Microsoft.Extensions.Identity.Core": {
+        "type": "Transitive",
+        "resolved": "10.0.16",
+        "contentHash": "xHqw8h6+J1+OryCrVcK1RU3RX3NkZZmFZZjfgB7rziQ0DFfTPmRYuSzXMkz+0XcbOQ9YxAQAFI93bBAXSXzaqQ==",
+        "dependencies": {
+          "Microsoft.AspNetCore.Cryptography.KeyDerivation": "10.0.16",
+          "Microsoft.Extensions.Diagnostics": "10.0.16",
+          "Microsoft.Extensions.Logging": "10.0.16",
+          "Microsoft.Extensions.Options": "10.0.16"
+        }
+      },
+      "Microsoft.Extensions.Identity.Stores": {
+        "type": "Transitive",
+        "resolved": "10.0.16",
+        "contentHash": "MJzi7TUyqV0subrB6CkK/sO8ISruV7ctY0wg3dYFktvJabiZGHvEhlxFwDZao0eeeAR8FXB6rFLKnVx5xtSh/g==",
+        "dependencies": {
+          "Microsoft.Extensions.Caching.Abstractions": "10.0.16",
+          "Microsoft.Extensions.Identity.Core": "10.0.16",
+          "Microsoft.Extensions.Logging": "10.0.16"
+        }
       },
       "Microsoft.Extensions.Logging": {
         "type": "Transitive",
@@ -141,6 +222,18 @@
         "contentHash": "PIYQLRwj8UAXFl+Lzzt5XxqEsUvVoNcreVg4n42k9bcSdsxISgg/9uER+2d0vRvDc/fHVes4BOjP3NUT4KDWdg==",
         "dependencies": {
           "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.16",
+          "Microsoft.Extensions.Primitives": "10.0.16"
+        }
+      },
+      "Microsoft.Extensions.Options.ConfigurationExtensions": {
+        "type": "Transitive",
+        "resolved": "10.0.16",
+        "contentHash": "tbR8JWNJqonbjlyiFoUTbB49B8x+yBZ35kSiQuCrBw0yKbNP5MMSvPR+3lN370itNGJloIpNAEczjzFn7KoNUA==",
+        "dependencies": {
+          "Microsoft.Extensions.Configuration.Abstractions": "10.0.16",
+          "Microsoft.Extensions.Configuration.Binder": "10.0.16",
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.16",
+          "Microsoft.Extensions.Options": "10.0.16",
           "Microsoft.Extensions.Primitives": "10.0.16"
         }
       },

@@ -9,6 +9,7 @@ from gi.repository import GdkPixbuf
 
 brand = Path(__file__).resolve().parent
 web = brand.parent / "src/NextCueX.Host/wwwroot"
+admin = brand.parent / "src/NextCueX.Host/adminroot"
 source = (web / "icon.svg").read_text()
 
 
@@ -36,6 +37,8 @@ for name, base, tip in [
         render(svg, size, brand / "png" / f"{name}-{size}.png")
     if name == "dark":
         (web / "icon-dark.svg").write_text(svg)
+        (admin / "icon-dark.svg").write_text(svg)
+        (admin / "icon.svg").write_text(source)
     if name in ("light", "dark"):
         suffix = "-dark" if name == "dark" else ""
         for role, size in (("logo", 512), ("icon", 128)):

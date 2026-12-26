@@ -5,6 +5,9 @@
 #   scripts/admin.sh restore <備份檔路徑或備份卷內的檔名> [--replace]
 #   scripts/admin.sh purge <編號> [要一併檢查的檔案或目錄…]
 #   scripts/admin.sh compact
+#   scripts/admin.sh import-clients             將 deploy/.env 的 Client 一次性匯入資料庫
+#   scripts/admin.sh admin-init <密碼檔>        建立後台管理員
+#   scripts/admin.sh admin-password <密碼檔>    忘記密碼時重設
 set -euo pipefail
 
 compose() { docker compose -f "$(dirname "$0")/../deploy/compose.yaml" "$@"; }
@@ -12,8 +15,8 @@ compose() { docker compose -f "$(dirname "$0")/../deploy/compose.yaml" "$@"; }
 run=(run --rm)
 [ -t 0 ] || run+=(-T)
 
-# 還原、清除與重整須獨占資料庫。只有原本在執行的服務才會在結束後重新啟動。
-if [[ "${1:-}" =~ ^(restore|purge|compact)$ ]] && [ -n "$(compose ps -q --status running --status restarting app)" ]; then
+# 還原、清除、重整、匯入 Client 與變更管理員須獨占資料庫。只有原本在執行的服務才會在結束後重新啟動。
+if [[ "${1:-}" =~ ^(restore|purge|compact|import-clients|admin-init|admin-password)$ ]] && [ -n "$(compose ps -q --status running --status restarting app)" ]; then
     trap 'compose start app' EXIT
     compose stop app
 fi
@@ -35,6 +38,13 @@ case "${1:-}" in
             inside+=("/host$path")
         done
         compose "${run[@]}" --user "1654:$(id -g)" "${mounts[@]}" app purge "${2:-}" "${inside[@]}"
+        ;;
+    admin-init | admin-password)
+        # 密碼由標準輸入傳入，不出現在命令紀錄與程序清單，容器也不需要讀取主機檔案的權限。
+        file=${2:?請指定密碼檔}
+        [ -f "$file" ] || { echo "找不到密碼檔：$file" >&2; exit 1; }
+        [[ "$(stat -c %a "$file")" =~ 00$ ]] || { echo "密碼檔的權限過寬，請先執行 chmod 600 $file" >&2; exit 1; }
+        compose run --rm -T app "$1" - < "$file"
         ;;
     *)
         compose "${run[@]}" app "${@:-help}"

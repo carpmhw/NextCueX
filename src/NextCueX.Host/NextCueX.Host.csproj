@@ -7,6 +7,8 @@
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.5.0" />
     <ProjectReference Include="../NextCueX.Infrastructure/NextCueX.Infrastructure.csproj" />
+    <!-- 後台檔案放在 wwwroot 之外，手機頁不會提供。 -->
+    <Content Include="adminroot/**" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="../../brand/chatgpt/icon.png;../../brand/chatgpt/icon-dark.png" LogicalName="Mcp.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

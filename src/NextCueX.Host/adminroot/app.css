@@ -1,0 +1,147 @@
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f5f7f6, #0e1714);
+  --surface: light-dark(#ffffff, #17231f);
+  --ink: light-dark(#172e26, #edf6f1);
+  --muted: light-dark(#54675f, #b0c4bb);
+  --line: light-dark(#dce4df, #32453f);
+  --edge: light-dark(#7b8b82, #7f9087);
+  --green: light-dark(#00694a, #72cfa7);
+  --strong: light-dark(#004c35, #95e9c2);
+  --on-green: light-dark(#ffffff, #09281e);
+  --mint: light-dark(#e1f5ec, #1b4537);
+  --hover: light-dark(#edf5f1, #253a32);
+  --red: light-dark(#ae3027, #ffada4);
+  --focus: light-dark(#1472ba, #8ed0ff);
+}
+/* 手動選擇寫在 meta，須對應回 color-scheme，否則會被上面的預設蓋過。 */
+:root:has(> head > meta[name=color-scheme][content=dark]) { color-scheme: dark; }
+:root:has(> head > meta[name=color-scheme][content=light]) { color-scheme: light; }
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink); overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
+  font: .9375rem/1.55 system-ui, "PingFang TC", "Noto Sans TC", "Noto Sans CJK TC", "Microsoft JhengHei", sans-serif;
+}
+h1, h2, p, dl, dd, ol { margin: 0; }
+h1, h2, p { text-wrap: pretty; }
+h1 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.03rem; }
+h2 { font-size: 1.1875rem; }
+p, small, time, dt { color: var(--muted); }
+small, time, dt { font-size: .8125rem; }
+small { display: block; font-weight: 400; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+main:focus { outline: 0; } /* 只供跳轉後從內容開始瀏覽，本身不能操作 */
+.skip:not(:focus) { position: absolute; clip-path: inset(100%); }
+
+/* 控制項 */
+a, button { color: var(--green); font-weight: 600; text-decoration: none; touch-action: manipulation; }
+button, input, select {
+  font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--edge); border-radius: 8px;
+  min-height: 2.75rem; min-width: 0; max-width: 100%; padding: .5rem .8125rem;
+}
+button { font-weight: 600; cursor: pointer; }
+select { cursor: pointer; }
+button:hover, a:hover, select:enabled:hover { background: var(--hover); }
+:disabled { opacity: .65; cursor: default; }
+::placeholder { color: var(--muted); }
+.primary { background: var(--green); color: var(--on-green); border-color: transparent; }
+.primary:hover { background: var(--strong); }
+.danger, .error { color: var(--red); }
+[aria-invalid=true] { border-color: var(--red); }
+
+/* 頁首 */
+header { background: var(--surface); border-bottom: 1px solid var(--line); }
+header > div, main { width: min(74.375rem, 94%); margin-inline: auto; }
+.bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; }
+header .bar { min-height: 4.75rem; }
+.identity { display: flex; align-items: center; gap: .4375rem; font-size: 1.3125rem; letter-spacing: -.04rem; }
+.identity path:first-child { fill: var(--green); }
+.identity path:last-child { fill: light-dark(#39ba88, #c8f87e); }
+nav { display: flex; gap: 1.625rem; }
+nav a { padding: 1.5rem 0 1.3125rem; border-bottom: 3px solid transparent; color: var(--muted); }
+nav a[aria-current], nav a:hover { border-color: var(--green); color: var(--green); background: none; }
+.tools { display: flex; gap: .5rem; }
+
+/* 內容 */
+main { padding-block: 2.5rem; }
+#status:not(:empty) { margin-top: .875rem; padding: .625rem .9375rem; background: var(--mint); color: var(--ink); border-radius: 8px; }
+.panel, dialog { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; min-width: 0; }
+.pad, dialog { padding: 1.5rem; }
+.gap { margin-top: 1.5rem; }
+.narrow { max-width: 30.625rem; margin: 1.375rem auto 0; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(19.375rem, 31%); gap: 1.375rem; margin-top: 1.5rem; align-items: start; }
+search { display: flex; gap: .75rem; padding: 1.125rem; }
+search input { flex: 1; width: 100%; }
+
+.row {
+  display: grid; grid-template-columns: 1.45fr 1fr .55fr .65fr 1rem; gap: .75rem; align-items: center; text-align: left;
+  width: 100%; padding: 1.1875rem 1.25rem; border: 0; border-top: 1px solid var(--line); border-radius: 0; font-size: .875rem; font-weight: 400;
+}
+.row:last-child { border-radius: 0 0 13px 13px; }
+.row:focus-visible { outline-offset: -4px; }
+.row[aria-pressed=true] { box-shadow: inset 4px 0 var(--green); background: light-dark(#effaf4, #1c4033); }
+.row b { font-size: 1rem; }
+.head { padding-block: .625rem; color: var(--muted); background: light-dark(#f8faf9, #121d19); font-size: .8125rem; }
+.arrow { font-size: 1.375rem; color: var(--muted); }
+.on { color: var(--green); }
+.off { color: var(--muted); }
+.on::before, .off::before { content: ""; display: inline-block; width: .5rem; height: .5rem; border-radius: 50%; margin-right: .4375rem; background: var(--green); }
+.off::before { background: #84918c; }
+
+.detail { border-top: 5px solid var(--green); }
+.detail h2 { font-size: 1.4375rem; margin-top: .75rem; }
+dialog .detail-box h2 { font-size: 1.25rem; margin-top: .5rem; }
+.detail-box dl { margin-block: 1.25rem; border-block: 1px solid var(--line); padding-block: .25rem; }
+dt { margin-top: .75rem; }
+dd { margin: .125rem 0 .75rem; font-weight: 550; }
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1.25rem; }
+.actions button { flex: auto; }
+
+.totals { display: flex; flex-wrap: wrap; gap: 1.5rem; margin-block: 1.25rem; }
+.totals dt { margin: 0; }
+.totals dd { margin: 0; font-size: 2rem; font-weight: 700; line-height: 1.3; color: var(--green); }
+.entries { list-style: none; padding: 0; }
+.entry { display: grid; grid-template-columns: 6.5rem 1fr auto; gap: .25rem .875rem; align-items: baseline; padding-block: 1rem; border-bottom: 1px solid var(--line); }
+.entry:last-child { border: 0; }
+
+/* 表單與對話框 */
+label { display: grid; gap: .375rem; margin-top: 1rem; font-weight: 550; }
+label > :is(input, select) { width: 100%; font-weight: 400; }
+.error { font-weight: 600; }
+.error:not(:empty) { margin-top: 1rem; }
+.field .error:not(:empty) { margin-top: .375rem; font-size: .875rem; }
+h2 + p { margin-top: .5rem; }
+.hint { margin-top: 1rem; font-size: .875rem; }
+.panel > .primary { margin-top: 1.25rem; }
+dialog { width: min(27.5rem, 94vw); max-height: 92dvh; color: inherit; overscroll-behavior: contain; }
+dialog::backdrop { background: light-dark(#0b251e77, #030906b8); overflow: hidden; overscroll-behavior: contain; }
+dialog h1 { font-size: 1.375rem; margin-bottom: .75rem; }
+.secret { font-family: ui-monospace, monospace; }
+
+@media (max-width: 990px) {
+  header .bar { padding-top: .75rem; gap: .125rem; }
+  nav { order: 3; width: 100%; justify-content: space-between; gap: .25rem; }
+  nav a { padding-block: .8125rem .625rem; }
+  .layout { grid-template-columns: 100%; }
+  aside { display: none; }
+}
+@media (max-width: 760px) {
+  main { padding-block: 1.5rem; }
+  nav { font-size: .875rem; }
+  .identity { font-size: 1.125rem; }
+  .row { grid-template-columns: minmax(0, 1fr) auto auto .625rem; gap: .375rem .75rem; padding: .875rem; }
+  .row > :first-child { grid-column: 1 / 4; }
+  .arrow { grid-column: 4; grid-row: 1 / 3; }
+  .head { display: none; }
+  .entry { grid-template-columns: 1fr auto; }
+  .entry > span { grid-row: 2; grid-column: 1 / 3; }
+  search { padding: .75rem; gap: .5rem; }
+  input, select { font-size: 1rem; } /* 小於 16px 時 iOS 會自動放大畫面 */
+  .pad, dialog { padding: 1.125rem; }
+  .layout { margin-top: 1rem; }
+}
+@media (max-width: 360px) {
+  .tools > *, search > * { padding-inline: .4375rem; }
+}

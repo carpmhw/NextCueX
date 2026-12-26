@@ -27,7 +27,7 @@ NextCueX 讓 Claude Code、ChatGPT 等 AI 客戶端透過 [MCP](https://modelcon
 > 「這週有哪些事？」<br>
 > 「憑證那件做完了」
 
-服務預設只發布到本機 `127.0.0.1`，遠端連線、手機提醒與手機頁都要自行啟用。
+服務預設只發布到本機 `127.0.0.1`，後台、遠端連線、手機提醒與手機頁都要自行啟用。
 
 ## 特色
 
@@ -45,6 +45,7 @@ flowchart LR
     local["本機 AI 客戶端<br/>Claude Code"] -->|"MCP + token"| app
     remote["遠端 AI 客戶端<br/>ChatGPT"] -->|"MCP"| cf["Cloudflare<br/>Access + Tunnel"] --> app
     phone["手機瀏覽器<br/>（區域網路）"] -->|"REST + token"| app
+    admin["管理員瀏覽器<br/>（內網）"] -->|"HTTPS + 帳密"| app
     app["NextCueX"] --> db[("SQLite<br/>資料與備份")]
     app -->|"到期提醒"| ntfy["ntfy"] --> push["手機通知"]
 ```
@@ -77,6 +78,8 @@ flowchart LR
    claude mcp add --transport http nextcuex http://127.0.0.1:5180/mcp --header "Authorization: Bearer $TOKEN"
    ```
 
+`deploy/.env` 的客戶端只在第一次啟動時匯入，之後要新增或調整請啟用[後台](#後台選用)。
+
 服務位於 `http://127.0.0.1:5180`，主機重新開機後會自動啟動。本文的命令都在儲存庫根目錄執行。
 
 > [!CAUTION]
@@ -107,9 +110,94 @@ MCP 端點為 `http://127.0.0.1:5180/mcp`（Streamable HTTP），使用與 REST 
 
 | 功能 | 用途 | 需要準備 |
 |---|---|---|
+| [後台](#後台選用) | 新增客戶端、調整權限、撤銷憑證與查閱操作紀錄 | 可信任的內網、HTTPS 憑證 |
 | [手機提醒](#手機提醒選用) | 在指定時間通知手機，也可開啟早報與週報 | Android 手機、手機連得到的網址 |
 | [手機頁](#手機頁選用) | 在家用手機瀏覽與編輯待辦 | 可信任的區域網路 |
 | [遠端連線](#遠端連線) | 讓 ChatGPT 等外部客戶端使用 | Cloudflare 網域與 Tunnel |
+
+### 後台（選用）
+
+在內網以瀏覽器管理客戶端：新增、調整權限、停用、重設 token、設定 Cloudflare 登入，並查閱操作紀錄。第一次啟動後，客戶端只能由後台變更。
+
+後台使用獨立的 HTTPS 埠，同時檢查網域與來源位址，預設關閉。原本的 `5180` 埠沒有後台。
+
+> [!WARNING]
+> 不要將 Tunnel 或反向代理指向後台的埠。後台不提供外網使用，經轉送的請求會被拒絕。
+
+<details>
+<summary><b>設定步驟、使用方式與停用</b></summary>
+
+#### 1. 準備憑證
+
+憑證須包含開啟後台時使用的網域或 IP。已有內網憑證時可直接使用，沒有時可自行簽發，瀏覽器會要求確認一次。`192.168.1.10` 改為服務主機的區域網路 IP：
+
+```bash
+mkdir -p deploy/certs
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 825 \
+  -keyout deploy/certs/admin.key -out deploy/certs/admin.crt \
+  -subj '/CN=NextCueX' -addext 'subjectAltName=IP:192.168.1.10'
+sudo chown 1654 deploy/certs/admin.key && sudo chmod 400 deploy/certs/admin.key    # 容器以 UID 1654 執行
+```
+
+更換憑證後須重新啟動服務。
+
+#### 2. 啟用
+
+在 `deploy/.env` 加入：
+
+```text
+NEXTCUEX_ADMIN_HOST=192.168.1.10
+NEXTCUEX_ADMIN_BIND=192.168.1.10
+NEXTCUEX_ADMIN_SOURCES=192.168.1.0/24
+NEXTCUEX_ADMIN_CERTIFICATE=./certs/admin.crt
+NEXTCUEX_ADMIN_KEY=./certs/admin.key
+```
+
+依[管理員帳號](#管理員帳號)建立管理員，再啟動服務：
+
+```bash
+docker compose -f deploy/compose.yaml -f deploy/compose.admin.yaml up -d --wait
+```
+
+啟用後，本文其他 `docker compose … up` 命令也要加上 `-f deploy/compose.admin.yaml`。忘記時後台會關閉，待辦不受影響，重新執行上面的命令即可恢復。
+
+設定有誤時服務會拒絕啟動，並在日誌指出是哪一項。
+
+#### 3. 核對來源
+
+以內網的裝置開啟 `https://192.168.1.10:5182/admin`，應出現登入頁。回應 `SOURCE_NOT_ALLOWED` 時查看日誌中的來源位址：
+
+```bash
+docker compose -f deploy/compose.yaml logs app | grep 拒絕後台連線
+```
+
+在服務主機本身開啟時，來源會是 Docker 的閘道位址。如果**其他裝置**的來源也都顯示為閘道位址（例如 rootless Docker 或 Docker Desktop），代表無法分辨來源，請不要啟用後台，也不要為此放寬允許的來源。
+
+#### 4. 管理客戶端
+
+以帳號 `admin` 登入。閒置 30 分鐘、服務重新啟動或修改密碼後須重新登入。密碼每分鐘最多嘗試 5 次。
+
+| 頁面 | 用途 |
+|---|---|
+| 總覽 | 客戶端數量、最近存取與最近操作 |
+| Client 管理 | 搜尋、新增、編輯、停用、重設 token 與刪除 |
+| 操作紀錄 | 登入與每次異動的時間、對象及結果，不含密碼、token、AUD 與信箱 |
+| 帳號設定 | 修改密碼，成功後所有裝置都會登出 |
+
+- **新增**：驗證方式可選 Bearer Token 或 Cloudflare Access，建立後不可更改。新客戶端預設為唯讀。
+- **Token 只顯示一次**，關閉後無法再查看。遺失時請重設，舊的會立即失效。
+- **停用**可隨時恢復並沿用原本的憑證，**刪除**無法復原。
+- 顯示「連不到服務，結果尚未確認」時，直接再按一次即可，不會重複執行。
+
+#### 停用
+
+以不含 `compose.admin.yaml` 的命令重建容器，再刪除 `deploy/.env` 的 `NEXTCUEX_ADMIN_` 設定。客戶端維持原有權限：
+
+```bash
+docker compose -f deploy/compose.yaml up -d --wait
+```
+
+</details>
 
 ### 手機提醒（選用）
 
@@ -223,18 +311,15 @@ docker compose -f deploy/compose.yaml up -d --wait
 
 #### 1. 啟用
 
-在 `deploy/.env` 設定，`192.168.1.10` 改為服務主機的區域網路 IP。已有相同名稱的設定時直接修改，`NextCueX__AllowedHosts` 須保留原有的網域，客戶端編號接續既有的編號：
+在 `deploy/.env` 設定，`192.168.1.10` 改為服務主機的區域網路 IP。已有相同名稱的設定時直接修改，`NextCueX__AllowedHosts` 須保留原有的網域：
 
 ```text
 NEXTCUEX_BIND=0.0.0.0
 NextCueX__AllowedHosts=localhost;127.0.0.1;192.168.1.10
 NextCueX__AllowedOrigins=http://192.168.1.10:5180
-NextCueX__Clients__1__Name=phone
-NextCueX__Clients__1__Token=<執行 openssl rand -hex 10 產生>
-NextCueX__Clients__1__Access=ReadWrite
 ```
 
-這組 token 需要用手機輸入，因此長度較短。請勿與其他客戶端共用，變更紀錄才能分辨是誰修改的。
+再由[後台](#後台選用)新增手機專用的客戶端，驗證方式選 Bearer Token，權限選讀寫。以手機開啟後台新增，就能直接複製 token。請勿與其他客戶端共用，變更紀錄才能分辨是誰修改的。
 
 ```bash
 docker compose -f deploy/compose.yaml up -d --wait
@@ -242,7 +327,7 @@ docker compose -f deploy/compose.yaml up -d --wait
 
 #### 2. 登入
 
-手機連上同一個 Wi-Fi，以瀏覽器開啟 `http://192.168.1.10:5180`，輸入 token。只需輸入一次。可從瀏覽器選單選「加到主畫面」。
+手機連上同一個 Wi-Fi，以瀏覽器開啟 `http://192.168.1.10:5180`，貼上 token。只需輸入一次。可從瀏覽器選單選「加到主畫面」。
 
 #### 3. 使用
 
@@ -251,7 +336,7 @@ docker compose -f deploy/compose.yaml up -d --wait
 - 黃底文字表示 AI 或其他客戶端在一天內改過這筆。
 - 編輯期間如果有人先改了同一筆，儲存時會列出雙方的差異，不會直接覆蓋。
 
-手機遺失時，移除該組客戶端設定並重建容器即可撤銷。停用手機頁則清空 `NextCueX__AllowedOrigins`。
+手機遺失時，在後台停用或刪除該客戶端即可撤銷。停用手機頁則清空 `NextCueX__AllowedOrigins`。
 
 </details>
 
@@ -273,7 +358,7 @@ docker compose -f deploy/compose.yaml up -d --wait
 2. 政策選 **Allow**，條件選 **Emails**，只填自己的信箱。
 3. 在進階設定開啟 **Managed OAuth**，允許的重新導向網址填 `https://chatgpt.com/connector/oauth/*`，關閉 localhost 與 loopback 選項。
 4. 只有 **Access token lifetime** 設為 15 分鐘。**Grant session duration** 設為 2 週，應用程式與政策的工作階段至少 24 小時，否則 ChatGPT 可能需要頻繁重新登入。
-5. 儲存後複製 **Application Audience (AUD) Tag**。
+5. 儲存後複製 **Application Audience (AUD) Tag**，稍後填入後台。
 
 登入憑證無法分辨客戶端，因此每個客戶端須使用各自的網址與應用程式。
 
@@ -287,10 +372,14 @@ NEXTCUEX_ENV_FILE=.env.remote-test
 NEXTCUEX_PORT=5181
 ```
 
-並填寫檔案末端的遠端連線設定。通道與服務在同一台主機時，不需要 `NEXTCUEX_BIND`。
+並填寫檔案末端的遠端連線與後台設定。後台的埠改用 `NEXTCUEX_ADMIN_PORT=5185`，避免與正式環境相撞。通道與服務在同一台主機時，不需要 `NEXTCUEX_BIND`。
+
+建立測試用的管理員並啟動，再由後台新增客戶端：驗證方式選 Cloudflare Access，填入步驟 1 的 AUD 與信箱。
 
 ```bash
-docker compose --env-file deploy/.env.remote-test -f deploy/compose.yaml up -d --build --wait
+COMPOSE_ENV_FILES=deploy/.env.remote-test scripts/admin.sh import-clients
+COMPOSE_ENV_FILES=deploy/.env.remote-test scripts/admin.sh admin-init admin-password.txt
+docker compose --env-file deploy/.env.remote-test -f deploy/compose.yaml -f deploy/compose.admin.yaml up -d --build --wait
 ```
 
 設定 `NEXTCUEX_BIND=0.0.0.0` 後，區域網路的裝置也能連到此埠，但仍須登入或 token。通道主機到服務之間是未加密的 HTTP，只適合可信任的區域網路。可另以防火牆限制只有通道主機能連到此埠；Docker 發布的埠不受 `ufw` 一般規則限制，須設定於 `DOCKER-USER` 鏈。
@@ -309,11 +398,15 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://todo.example.com/health    # �
 
 在 ChatGPT 網頁版的「外掛程式」新增自訂 MCP 伺服器，網址填 `https://todo.example.com/mcp`，驗證選 **OAuth**，再以步驟 1 的信箱登入。
 
-登入失敗時查看服務日誌。`Cloudflare 登入憑證未通過驗證` 後方為原因，例如 `SecurityTokenInvalidAudienceException` 代表 AUD 填錯，`SecurityTokenSignatureKeyNotFoundException` 代表團隊名稱填錯，或服務無法連到 Cloudflare 取得公鑰。沒有這類日誌而仍被拒絕時，檢查信箱與 `NextCueX__AllowedHosts`。
+登入失敗時查看服務日誌：
+
+- `沒有 AUD 與信箱都相符的啟用中 Client`：在後台核對 AUD、信箱與啟用狀態。
+- `Cloudflare 登入憑證未通過驗證`：後方為原因，例如 `SecurityTokenSignatureKeyNotFoundException` 代表團隊名稱填錯，或服務無法連到 Cloudflare 取得公鑰。
+- 沒有以上日誌：檢查 `NextCueX__AllowedHosts`。
 
 #### 5. 改用正式服務
 
-在 `deploy/.env` 填入相同的遠端連線設定，執行 `docker compose -f deploy/compose.yaml up -d --wait`，將 Tunnel 的服務位址改為 `5180` 埠，再刪除測試環境：
+在 `deploy/.env` 填入相同的遠端連線設定並重建容器，由正式環境的後台新增相同的客戶端，再將 Tunnel 的服務位址改為 `5180` 埠，再刪除測試環境：
 
 ```bash
 docker compose --env-file deploy/.env.remote-test -f deploy/compose.yaml down -v
@@ -327,11 +420,11 @@ docker compose --env-file deploy/.env.remote-test -f deploy/compose.yaml down -v
 
 | 目的 | 做法 | 生效時間 |
 |---|---|---|
-| 撤銷單一客戶端 | 從 `deploy/.env` 移除該組設定，並重建容器 | 立即 |
+| 撤銷單一客戶端 | 在後台停用或刪除 | 下一次請求 |
 | 撤銷登入 | 在 Access 撤銷使用者的工作階段或移除政策 | 最長至存取權杖到期 |
 | 停用全部遠端連線 | 刪除 Tunnel 的公開主機名稱，並移除 `NEXTCUEX_BIND` 後重建容器。仍要使用手機頁時保留 `NEXTCUEX_BIND` | 立即 |
 
-重建容器使用 `docker compose -f deploy/compose.yaml up -d --wait`。**`restart` 或 `stop` 後再 `start` 不會套用新設定，被撤銷的客戶端仍可存取。**
+重建容器使用 `docker compose -f deploy/compose.yaml up -d --wait`。`restart` 或 `stop` 後再 `start` 不會套用 `deploy/.env` 的變更。
 
 </details>
 
@@ -350,9 +443,19 @@ docker compose -f deploy/compose.yaml start     # 再次啟動
 
 ### 客戶端與 token
 
-每個客戶端使用各自的名稱與 token，在 `deploy/.env` 以 `NextCueX__Clients__1__Name` 等編號增加，`Access` 可為 `ReadWrite` 或 `ReadOnly`。未設定、重複，或使用保留名稱 `system` 時，服務會拒絕啟動。
+每個客戶端（Client）使用各自的名稱與憑證，權限為唯讀或讀寫。設定保存在資料庫，只保存 token 的雜湊。
 
-更換 token 時保留名稱，歷程仍會歸在同一客戶端。移除該組設定即可單獨撤銷。修改後執行 `docker compose -f deploy/compose.yaml up -d --wait` 生效。
+- 改權限、停用、刪除、重設 token，以及更換 AUD 或信箱，都在**下一次請求**生效，不需重新啟動。已經通過授權、正在處理的請求不會中斷。
+- 改名或刪除後，既有歷程仍保留當時的名稱。
+- 「最近存取」只記錄通過授權的請求，憑證錯誤、權限不足或超過次數限制的請求不會更新。
+
+`deploy/.env` 的 `NextCueX__Clients__*` 只在**第一次啟動時匯入一次**，之後修改或移除都不影響既有的客戶端，殘留時服務日誌會提醒。確認可用後請刪除這些設定，避免留存 token 明文。
+
+匯入前會檢查整份設定，任一組無效、重複，或使用保留名稱 `system` 時，整批不寫入並拒絕啟動，修正後重新啟動即可。也可以先停在這一步單獨執行：
+
+```bash
+scripts/admin.sh import-clients
+```
 
 服務只接受允許清單內的 Host 與 Origin，其他請求一律回 403。預設允許本機名稱、不允許任何瀏覽器來源，可用 `NextCueX__AllowedHosts` 與 `NextCueX__AllowedOrigins` 覆寫，多個值以分號分隔。
 
@@ -417,6 +520,16 @@ rm deploy/.env.restore-test
 
 啟動時的 `NEXTCUEX_ENV_FILE` 與 `COMPOSE_PROFILES=` 都不可省略，否則還原的提醒可能再次送到手機，或啟動另一個 ntfy。
 
+> [!WARNING]
+> 備份包含客戶端、管理員與操作紀錄。備份之後才停用、刪除或重設的權限與 token，還原後會**再次有效**，管理密碼也會回到當時的內容。
+
+還原命令會列出備份中的客戶端。還原正式環境時，先停用 Tunnel 等外部入口，再依序：
+
+1. 還原並核對列出的名單。
+2. 管理密碼曾經外洩或忘記時，執行 `scripts/admin.sh admin-password` 重設。
+3. 啟動服務，在後台重新停用、刪除或重設備份之後撤銷過的客戶端。被換下的資料庫仍有當時的操作紀錄，可供對照。
+4. 確認無誤後才恢復外部入口。
+
 ### 升級
 
 ```bash
@@ -426,7 +539,17 @@ git pull
 docker compose -f deploy/compose.yaml up -d --build --wait
 ```
 
-升級失敗時，用舊映像搭配升級前的備份回復。舊映像在確認新版本穩定前不要刪除。
+使用後台時，啟動命令要加上 `-f deploy/compose.admin.yaml`。
+
+**由 0.7.1 或更早的版本升級**時，客戶端會從 `deploy/.env` 移到資料庫：
+
+1. 升級前另外保留一份 `deploy/.env`，權限設為 `600`，回退時會用到。
+2. 保留原有的 `NextCueX__Clients__*`，依上面的步驟升級。服務會先自動備份，再整批匯入，原本的 token、登入與權限都不變。設定有誤時不會匯入任何一組，服務拒絕啟動，可在日誌看到是哪一項。
+3. 逐一確認各客戶端仍可使用。
+4. 刪除 `deploy/.env` 的 `NextCueX__Clients__*`，重建容器後再確認一次。`NextCueX__CloudflareTeam` 要保留。
+5. 需要新增或調整客戶端時，啟用[後台](#後台選用)。
+
+升級失敗時，用舊映像搭配升級前的備份回復。舊版本無法開啟升級後的資料庫，因此兩者必須一起換回。舊映像在確認新版本穩定前不要刪除。
 
 ```bash
 docker compose -f deploy/compose.yaml stop
@@ -435,12 +558,27 @@ scripts/admin.sh restore <升級前的備份檔名> --replace
 docker compose -f deploy/compose.yaml up -d --wait --no-build
 ```
 
+回到 0.7.1 或更早的版本時，還要換回升級前的 `deploy/.env`，並先移除其中在升級後已撤銷的客戶端，否則會再次有效。之後要重新升級，也是從這份設定匯入。
+
 `--replace` 會將換下的資料庫移到資料卷的 `/data/replaced/`，不會刪除。升級後才新增的內容不在備份中，可取出該檔案，依「還原演練」查看：
 
 ```bash
 docker compose -f deploy/compose.yaml exec app ls /data/replaced
 docker compose -f deploy/compose.yaml cp app:/data/replaced/<時間>/nextcuex.db .
 ```
+
+### 管理員帳號
+
+後台只有一個固定名稱為 `admin` 的管理員，沒有預設密碼，只能在主機上建立。密碼至少 8 字元，以檔案提供，不會留在命令紀錄：
+
+```bash
+(umask 077; read -rsp '新密碼：' p; printf '%s' "$p" > admin-password.txt)
+scripts/admin.sh admin-init admin-password.txt         # 首次建立
+scripts/admin.sh admin-password admin-password.txt     # 忘記密碼時重設，所有登入隨之失效
+rm admin-password.txt
+```
+
+命令會短暫停止服務。全新安裝且 `deploy/.env` 沒有任何客戶端時，`admin-init` 會同時建立空的名單，之後由後台新增第一個客戶端。
 
 ### 由 TODO.md 匯入
 
@@ -576,7 +714,7 @@ dotnet build --configuration Release --no-restore
 playwright=tests/NextCueX.Tests/bin/Release/net10.0/.playwright
 $playwright/node/linux-x64/node $playwright/package/cli.js install --with-deps chromium
 dotnet test --configuration Release --no-build
-scripts/deploy-test.sh      # 以假資料驗證容器部署、匯入、還原、回復、清除與手機通知，約 3 分鐘，需要 jq
+scripts/deploy-test.sh      # 以假資料驗證容器部署、匯入、後台、還原、升級與回退、清除與手機通知，約 4 分鐘，需要 jq
 ```
 
 不使用容器啟動：

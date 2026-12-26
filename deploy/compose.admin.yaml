@@ -1,0 +1,17 @@
+# 後台（選用）。啟用時與 compose.yaml 一起指定，沒有指定就不會發布連接埠，後台也不啟用：
+#   docker compose -f deploy/compose.yaml -f deploy/compose.admin.yaml up -d --wait
+# 設定放在這裡而不是直接寫入容器的環境檔，忘記指定本檔時只會關閉後台，不影響待辦。
+services:
+  app:
+    environment:
+      NextCueX__Admin__Host: ${NEXTCUEX_ADMIN_HOST:?請設定瀏覽器開啟後台時使用的網域或 IP}
+      NextCueX__Admin__Port: "5182"
+      NextCueX__Admin__AllowedSources: ${NEXTCUEX_ADMIN_SOURCES:?請設定允許的內網來源}
+      NextCueX__Admin__CertificateFile: /run/nextcuex/admin.crt
+      NextCueX__Admin__KeyFile: /run/nextcuex/admin.key
+    ports:
+      # 只綁定指定的內網位址，不提供預設值，也不要將 Tunnel 或反向代理指向此埠。
+      - "${NEXTCUEX_ADMIN_BIND:?請設定服務主機的內網 IP}:${NEXTCUEX_ADMIN_PORT:-5182}:5182"
+    volumes:
+      - ${NEXTCUEX_ADMIN_CERTIFICATE:?請設定憑證檔}:/run/nextcuex/admin.crt:ro
+      - ${NEXTCUEX_ADMIN_KEY:?請設定私鑰檔}:/run/nextcuex/admin.key:ro

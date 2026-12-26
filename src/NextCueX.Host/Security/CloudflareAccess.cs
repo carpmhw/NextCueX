@@ -15,11 +15,11 @@ public static class CloudflareAccess
     public static AuthenticationBuilder AddCloudflareAccess(this AuthenticationBuilder builder)
     {
         builder.AddJwtBearer(TokenAuthentication.CloudflareScheme);
-        builder.Services.AddOptions<JwtBearerOptions>(TokenAuthentication.CloudflareScheme).PostConfigure<ClientRegistry>((options, clients) =>
+        builder.Services.AddOptions<JwtBearerOptions>(TokenAuthentication.CloudflareScheme).PostConfigure<CloudflareTeam>((options, team) =>
         {
-            if (clients.CloudflareTeam is null)
+            if (team.Domain is null)
                 return; // 未啟用時 TokenAuthentication 不會使用此驗證
-            var issuer = $"https://{clients.CloudflareTeam}";
+            var issuer = $"https://{team.Domain}";
             // 只有 Cloudflare 的公鑰網址，沒有完整的 OpenID 探索文件，因此自行指定讀取方式。
             options.ConfigurationManager = new ConfigurationManager<OpenIdConnectConfiguration>($"{issuer}/cdn-cgi/access/certs", new KeyReader(),
                 new HttpDocumentRetriever(new HttpClient(options.BackchannelHttpHandler ?? new SocketsHttpHandler()) { Timeout = TimeSpan.FromSeconds(10) }));
@@ -27,7 +27,8 @@ public static class CloudflareAccess
             options.TokenValidationParameters = new()
             {
                 ValidIssuer = issuer,
-                ValidAudiences = clients.CloudflareAudiences,
+                // AUD 可由後台隨時變更，而此設定只在啟動時建立一次。改由 TokenAuthentication 逐次以 AUD 與信箱核對資料庫，沒有相符的 Client 就拒絕。
+                ValidateAudience = false,
                 ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
                 ClockSkew = TimeSpan.FromSeconds(30),
             };

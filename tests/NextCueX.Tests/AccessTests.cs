@@ -48,8 +48,9 @@ public class AccessTests
         using var app = new TestApp();
         var id = await app.Add("繳費");
         await app.Patch(id, 1, new { notes = "x" }, http: app.As(TestApp.Claude));
-        var rotated = TestApp.Claude with { Token = "token-claude-rotated-0123456789abcdef" };
-        app.Restart(TestApp.ChatGpt, rotated);
+        var claude = await app.Client("claude");
+        var reset = await app.Manage(clients => clients.ResetTokenAsync(claude.Id, new(TestApp.NewId(), claude.Version), default));
+        var rotated = TestApp.Claude with { Token = reset.Token! };
         await app.Patch(id, 2, new { notes = "y" }, http: app.As(rotated));
 
         var events = await app.Events(id);
@@ -66,7 +67,7 @@ public class AccessTests
         using var app = new TestApp();
         var id = await app.Add("繳費");
         await app.Patch(id, 1, new { notes = "x" }, http: app.As(TestApp.Claude));
-        app.Restart(TestApp.ChatGpt);
+        await app.Remove("claude");
         Assert.Equal(HttpStatusCode.Unauthorized, (await app.As(TestApp.Claude).GetAsync("/api/tasks")).StatusCode);
         await app.Patch(id, 2, new { notes = "y" });
         Assert.Equal(["chatgpt", "claude", "chatgpt"], (await app.Events(id)).Select(e => (string?)e!["client"]));
