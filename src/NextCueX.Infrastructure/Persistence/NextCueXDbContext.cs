@@ -1,4 +1,5 @@
 using System.Globalization;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using NextCueX.Core;
@@ -12,6 +13,11 @@ public sealed class NextCueXDbContext(DbContextOptions<NextCueXDbContext> option
     public DbSet<Reminder> Reminders => Set<Reminder>();
     public DbSet<Delivery> Deliveries => Set<Delivery>();
     public DbSet<RequestRecord> RequestRecords => Set<RequestRecord>();
+    public DbSet<Client> Clients => Set<Client>();
+    public DbSet<ClientSetup> ClientSetups => Set<ClientSetup>();
+    public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
+    public DbSet<AdminRequest> AdminRequests => Set<AdminRequest>();
+    public DbSet<IdentityUser> AdminUsers => Set<IdentityUser>();
 
     // 列舉以文字儲存，日後調整列舉順序不會改變既有資料的意義。
     protected override void ConfigureConventions(ModelConfigurationBuilder configuration)
@@ -22,6 +28,9 @@ public sealed class NextCueXDbContext(DbContextOptions<NextCueXDbContext> option
         configuration.Properties<ReminderStatus>().HaveConversion<string>();
         configuration.Properties<DeliveryKind>().HaveConversion<string>();
         configuration.Properties<DeliveryStatus>().HaveConversion<string>();
+        configuration.Properties<ClientAuth>().HaveConversion<string>();
+        configuration.Properties<ClientAccess>().HaveConversion<string>();
+        configuration.Properties<AuditAction>().HaveConversion<string>();
     }
 
     // 定義鍵、唯一性與查詢索引。欄位間的規則由 Core 負責，不在此重複。
@@ -49,6 +58,23 @@ public sealed class NextCueXDbContext(DbContextOptions<NextCueXDbContext> option
             delivery.HasIndex(d => d.NextAttemptAtUtc);
         });
         model.Entity<RequestRecord>().HasKey(r => r.RequestId);
+        model.Entity<Client>(client =>
+        {
+            client.HasIndex(c => c.NameKey).IsUnique();
+            client.HasIndex(c => c.TokenHash).IsUnique();
+            client.HasIndex(c => c.Audience).IsUnique();
+        });
+        model.Entity<ClientSetup>().Property(s => s.Id).ValueGeneratedNever();
+        model.Entity<AdminRequest>().HasKey(r => r.RequestId);
+        // 只有一位以密碼登入的管理員，不建立用不到的信箱、電話與鎖定欄位。
+        model.Entity<IdentityUser>(user =>
+        {
+            user.HasIndex(u => u.NormalizedUserName).IsUnique();
+            user.Property(u => u.ConcurrencyStamp).IsConcurrencyToken();
+            user.Ignore(u => u.Email).Ignore(u => u.NormalizedEmail).Ignore(u => u.EmailConfirmed);
+            user.Ignore(u => u.PhoneNumber).Ignore(u => u.PhoneNumberConfirmed).Ignore(u => u.TwoFactorEnabled);
+            user.Ignore(u => u.LockoutEnd).Ignore(u => u.LockoutEnabled).Ignore(u => u.AccessFailedCount);
+        });
     }
 
     /// <summary>固定以帶 Z 的 ISO 8601 儲存。同長度的文字可直接排序，用其他工具開啟時也不會誤認時區。</summary>

@@ -92,13 +92,14 @@ public class RemoteTests
     public async Task 撤銷登入客戶端不影響_token_客戶端_反之亦然()
     {
         using var app = new TestApp(Remote, TestApp.Claude);
-        app.Restart(TestApp.Claude);
+        await app.Remove("chatgpt-remote");
         Assert.Equal(HttpStatusCode.Unauthorized, (await app.ViaCloudflare(app.Cloudflare.Sign()).GetAsync("/api/tasks")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await app.As(TestApp.Claude).GetAsync("/api/tasks")).StatusCode);
 
-        app.Restart(Remote);
-        Assert.Equal(HttpStatusCode.OK, (await app.ViaCloudflare(app.Cloudflare.Sign()).GetAsync("/api/tasks")).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await app.As(TestApp.Claude).GetAsync("/api/tasks")).StatusCode);
+        using var other = new TestApp(Remote, TestApp.Claude);
+        await other.Remove("claude");
+        Assert.Equal(HttpStatusCode.OK, (await other.ViaCloudflare(other.Cloudflare.Sign()).GetAsync("/api/tasks")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await other.As(TestApp.Claude).GetAsync("/api/tasks")).StatusCode);
     }
 
     [Fact]

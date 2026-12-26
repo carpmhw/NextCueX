@@ -1,0 +1,98 @@
+export const $ = selector => document.querySelector(selector);
+
+// 建立元素。內容一律以文字節點放入，Client 名稱不會被當成 HTML。
+export function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+    else if (value === true) node.setAttribute(key, '');
+    else if (value !== false && value != null) node.setAttribute(key, value);
+  }
+  node.append(...children.flat().filter(child => child != null && child !== false));
+  return node;
+}
+
+// 不會送出表單的按鈕。
+export const button = (text, onclick, props = {}) => el('button', { type: 'button', onclick, ...props }, text);
+
+// 顯示操作結果。元素固定存在，螢幕報讀才會讀出變化。
+export const notify = text => { $('#status').textContent = text; };
+
+const modal = $('#modal');
+// 以 Esc 關閉時也移除內容。事件會延後觸發，此時可能已開啟下一個，不可清掉它的內容。
+modal.addEventListener('close', () => { if (!modal.open) modal.replaceChildren(); });
+// 顯示 token 時誤按 Esc 會再也看不到，因此只能以按鈕關閉。
+modal.addEventListener('cancel', event => { if (modal.getAttribute('closedby') === 'none') event.preventDefault(); });
+
+// 開啟對話框或替換內容。locked 為 true 時只能以內容中的按鈕關閉。
+export function show(title, nodes, locked = false) {
+  modal.setAttribute('closedby', locked ? 'none' : 'closerequest');
+  modal.replaceChildren(el('h1', { id: 'heading' }, title), ...nodes);
+  if (!modal.open) modal.showModal();
+  modal.querySelector('[autofocus]')?.focus();
+}
+
+// 關閉並立即移除內容，一次性的 token 才不會留在頁面。
+export function close() {
+  modal.close();
+  modal.removeAttribute('closedby');
+  modal.replaceChildren();
+}
+
+// 換頁或登出時關閉對話框。只顯示一次的 token 仍須留著，直到使用者自行關閉。
+export function dismiss() {
+  if (modal.getAttribute('closedby') !== 'none') close();
+}
+
+// 確認後才執行。預設停在取消，避免按 Enter 誤觸。失敗時留在原處，可直接重試。
+export function ask(title, description, run) {
+  const error = el('p', { class: 'error', role: 'alert' });
+  const confirm = button(title, () => busy(confirm, run, error), { class: 'danger' });
+  show(title, [el('p', {}, description), error, el('div', { class: 'actions' }, button('取消', close, { autofocus: true }), confirm)]);
+}
+
+// 執行期間停用按鈕，避免重複送出。無法處理的錯誤顯示在 error。
+export async function busy(control, run, error) {
+  error.textContent = '';
+  control.disabled = true;
+  try {
+    await run();
+  } catch (problem) {
+    if (!problem.code) throw problem; // 程式錯誤照常拋出，不當成操作失敗
+    error.textContent = problem.message;
+  } finally {
+    control.disabled = false;
+  }
+}
+
+// 建立附標籤與錯誤位置的欄位。
+export function field(title, control) {
+  control.id = `field-${control.name}`;
+  return el('div', { class: 'field' }, el('label', {}, title, control), el('p', { class: 'error', id: `${control.id}-error` }));
+}
+
+// 標示欄位錯誤並移到該欄位，報讀時會一併讀出原因。message 為空時清除。
+export function flag(control, message = '') {
+  const note = document.getElementById(`${control.id}-error`);
+  note.textContent = message;
+  control.setAttribute('aria-invalid', String(message !== ''));
+  if (!message) return control.removeAttribute('aria-describedby');
+  control.setAttribute('aria-describedby', note.id);
+  control.focus();
+}
+
+const dateTime = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const fullDateTime = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', dateStyle: 'medium', timeStyle: 'medium', hourCycle: 'h23' });
+const relative = new Intl.RelativeTimeFormat('zh-TW');
+
+// 台北時間。非今年的紀錄可由 title 看到完整日期。
+export const timeOf = utc => el('time', { datetime: utc, title: fullDateTime.format(new Date(utc)) }, dateTime.format(new Date(utc)));
+
+// 距今多久，超過一週改用日期。
+export function ago(utc) {
+  const minutes = Math.floor((Date.now() - new Date(utc)) / 6e4);
+  if (minutes < 1) return '剛剛';
+  if (minutes < 60) return relative.format(-minutes, 'minute');
+  if (minutes < 1440) return relative.format(-Math.floor(minutes / 60), 'hour');
+  return minutes < 10080 ? relative.format(-Math.floor(minutes / 1440), 'day') : dateTime.format(new Date(utc));
+}

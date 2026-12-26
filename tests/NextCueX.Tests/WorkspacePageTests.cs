@@ -146,7 +146,7 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
         await Expect(Tab(page, "今天")).ToBeVisibleAsync();
         await Expect(page.Locator("#login")).ToBeHiddenAsync();
 
-        _app.Restart(TestApp.ChatGpt);
+        await _app.Remove("phone");
         await page.ReloadAsync();
         await Expect(page.GetByLabel("Token")).ToBeVisibleAsync();
         Assert.Null(await page.EvaluateAsync<string?>("localStorage.getItem('token')"));

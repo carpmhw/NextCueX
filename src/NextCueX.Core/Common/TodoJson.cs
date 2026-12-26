@@ -33,6 +33,9 @@ public static class TodoJson
         options.Converters.Add(new EnumNameConverter<ReminderStatus>());
         options.Converters.Add(new EnumNameConverter<DeliveryKind>());
         options.Converters.Add(new EnumNameConverter<DeliveryStatus>());
+        options.Converters.Add(new EnumNameConverter<ClientAuth>());
+        options.Converters.Add(new EnumNameConverter<ClientAccess>());
+        options.Converters.Add(new EnumNameConverter<AuditAction>());
     }
 
     // 將 JSON 錯誤轉成只含欄位路徑的訊息。原始訊息可能帶入內容或型別名稱，不直接回傳。

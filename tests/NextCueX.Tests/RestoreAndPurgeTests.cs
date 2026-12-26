@@ -1,5 +1,8 @@
+using System.Net;
 using System.Text;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using NextCueX.Host;
 using NextCueX.Infrastructure;
 
@@ -44,6 +47,50 @@ public class RestoreAndPurgeTests
         Assert.Equal(7, await target.Add("還原後新增"));
         Assert.Equal("wal", target.Sql<string>("PRAGMA journal_mode"));
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(target.DatabasePath));
+    }
+
+    [Fact]
+    public async Task 還原撤銷前的備份_列出會恢復的權限_舊登入仍不可使用()
+    {
+        using var app = TestApp.ForAdmin();
+        var admin = new AdminSession(app);
+        await admin.Login();
+        var viewer = await app.Client("viewer");
+        await app.Manage(c => c.SetEnabledAsync(viewer.Id, new("r1", viewer.Version, false), default));
+        var backup = new BackupStore(app.Paths, app.Clock).Create("manual");
+        await app.Remove("claude");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await app.WithToken(TestApp.Claude.Token).GetAsync("/api/tasks")).StatusCode);
+
+        app.Stop();
+        SqliteConnection.ClearAllPools();
+        var (code, output) = app.Admin(["restore", backup.Path, "--replace"]);
+        Assert.True(code == 0, output);
+        Assert.Contains("claude　Bearer Token　讀寫　啟用中", output);
+        Assert.Contains("viewer　Bearer Token　唯讀　已停用", output);
+        Assert.Contains("可能已經恢復", output);
+        Assert.DoesNotContain(TestApp.Claude.Token, output);
+
+        app.Restart();
+        Assert.Equal(HttpStatusCode.OK, (await app.WithToken(TestApp.Claude.Token).GetAsync("/api/tasks")).StatusCode); // 因此必須提醒
+        Assert.Equal(HttpStatusCode.Unauthorized, (await admin.Http.GetAsync("/admin/api/clients")).StatusCode);
+        Assert.Equal(1, app.Sql<int>("SELECT COUNT(*) FROM AuditEntries WHERE Action='DisableClient'"));
+        Assert.Equal(0, app.Sql<int>("SELECT COUNT(*) FROM AuditEntries WHERE Action='DeleteClient'"));
+    }
+
+    [Fact]
+    public void 還原後台功能之前的備份_提醒會重新匯入部署設定()
+    {
+        using var app = new TestApp();
+        app.Stop();
+        SqliteConnection.ClearAllPools();
+        var old = Path.Combine(app.Paths.Backups, "old.db");
+        Directory.CreateDirectory(app.Paths.Backups);
+        using (var db = Database.Context(old))
+            db.GetService<IMigrator>().Migrate("20261224003855_Reminders");
+        SqliteConnection.ClearAllPools();
+        var (code, output) = app.Admin(["restore", old, "--replace"]);
+        Assert.True(code == 0, output);
+        Assert.Contains("重新匯入部署設定", output);
     }
 
     [Fact]

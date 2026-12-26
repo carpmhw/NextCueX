@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f5f7f6">
+<script src="theme.js"></script>
+<title>NextCueX 管理後台</title>
+<link rel="icon" sizes="any" href="icon.svg" type="image/svg+xml">
+<link rel="icon" sizes="any" href="icon-dark.svg" type="image/svg+xml" media="(prefers-color-scheme: dark)">
+<link rel="stylesheet" href="app.css">
+<script src="app.js" type="module"></script>
+</head>
+<body>
+<a class="skip" href="#content">跳到主要內容</a>
+<header>
+  <div class="bar">
+    <strong class="identity" translate="no">
+      <svg width="36" height="36" viewBox="0 0 64 64" aria-hidden="true">
+        <path d="M4 56V16a8 8 0 0 1 14-5L35 34 27 46 17 32v16a8 8 0 0 1-8 8Z"/>
+        <path d="M26.8 45.8 47 13Q50 8 56 8H63L40 51Q35 60 29 49Z"/>
+      </svg>
+      NextCueX
+    </strong>
+    <nav aria-label="主要" hidden>
+      <a href="#overview">總覽</a>
+      <a href="#clients">Client 管理</a>
+      <a href="#history">操作紀錄</a>
+      <a href="#account">帳號設定</a>
+    </nav>
+    <div class="tools">
+      <select id="theme" name="theme" aria-label="外觀模式" autocomplete="off">
+        <option value="light dark">跟隨系統</option>
+        <option value="light">淺色</option>
+        <option value="dark">深色</option>
+      </select>
+      <button type="button" id="logout" hidden>登出</button>
+    </div>
+  </div>
+</header>
+<main id="content" tabindex="-1">
+  <div id="top" class="bar"></div>
+  <p id="status" role="status"></p>
+  <div id="page"></div>
+</main>
+<dialog id="modal" aria-labelledby="heading"></dialog>
+<noscript>這個頁面需要啟用 JavaScript。</noscript>
+</body>
+</html>

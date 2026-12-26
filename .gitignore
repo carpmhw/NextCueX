@@ -36,6 +36,8 @@ secrets/
 *.pem
 *.key
 *.pfx
+/deploy/certs/
+/admin-password.txt
 appsettings.Local.json
 
 # 紀錄與暫存原型

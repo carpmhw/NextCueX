@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 部署驗收：以假資料在獨立的 Compose 專案驗證乾淨部署、持久化、匯入、備份、還原、升級回復與清除。
+# 部署驗收：以假資料在獨立的 Compose 專案驗證乾淨部署、持久化、匯入、後台、備份、還原、升級、回退與清除。
 # 會刪除 nextcuex-test 與 nextcuex-test-restore 的資料卷，不使用 deploy/.env，也不碰正式專案。
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -15,7 +15,22 @@ token=$(openssl rand -hex 32)
 printf 'NextCueX__Clients__0__Name=deploy-test\nNextCueX__Clients__0__Token=%s\nNextCueX__Clients__0__Access=ReadWrite\n' "$token" > "$work/env"
 export COMPOSE_ENV_FILES=/dev/null NEXTCUEX_ENV_FILE="$work/env" NEXTCUEX_VERSION=0.0.1 NEXTCUEX_PORT=5190 NTFY_PORT=5193 COMPOSE_PROJECT_NAME=$MAIN
 
+# 後台：由主機連入時，容器看到的來源是 Docker 的閘道
+export NEXTCUEX_ADMIN_HOST=127.0.0.1 NEXTCUEX_ADMIN_BIND=127.0.0.1 NEXTCUEX_ADMIN_PORT=5195 NEXTCUEX_ADMIN_SOURCES='172.16.0.0/12;192.168.0.0/16;10.0.0.0/8'
+export NEXTCUEX_ADMIN_CERTIFICATE="$work/admin.crt" NEXTCUEX_ADMIN_KEY="$work/admin.key"
+# main 上尚無後台的最後一版，用來驗證真正的升級與回退
+OLD_COMMIT=6074d9e243664cbe82728294c98e75186a44df93
+
 compose() { docker compose --progress quiet -f deploy/compose.yaml "$@"; }
+compose_admin() { compose -f deploy/compose.admin.yaml "$@"; }
+csrf=
+admin() {
+    curl -sS --cacert "$work/admin.crt" -b "$work/jar" -c "$work/jar" -H "Origin: https://127.0.0.1:5195" -H "X-CSRF-Token: $csrf" \
+        -H 'Content-Type: application/json' "https://127.0.0.1:5195$1" "${@:2}"
+}
+admin_code() { admin "$1" -o /dev/null -w '%{http_code}' "${@:2}"; }
+# 以指定 token 讀取待辦的狀態碼
+access() { curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $1" "http://127.0.0.1:$NEXTCUEX_PORT/api/tasks"; }
 use() { export COMPOSE_PROJECT_NAME=$1 NEXTCUEX_PORT=$2; }
 api() { curl -sS --fail-with-body -H "Authorization: Bearer $token" -H 'Content-Type: application/json' "http://127.0.0.1:$NEXTCUEX_PORT$1" "${@:2}"; }
 step() { printf '\n== %s\n' "$*"; }
@@ -39,7 +54,7 @@ cleanup() {
     status=$?
     [ $status = 0 ] || { use $MAIN 5190; compose logs --tail 30 app || true; }
     remove_projects || true
-    docker image rm -f nextcuex:0.0.1 nextcuex:0.0.2 >/dev/null 2>&1 || true
+    docker image rm -f nextcuex:0.0.0 nextcuex:0.0.1 nextcuex:0.0.2 >/dev/null 2>&1 || true
     rm -rf "$work" "$offsite"
 }
 trap cleanup EXIT
@@ -51,6 +66,8 @@ COMPOSE_PROFILES=notify compose config --format json > "$work/config.json"
 same "只發布到 127.0.0.1" 127.0.0.1 "$(jq -r '[.services[].ports[].host_ip] | unique | join(",")' "$work/config.json")"
 same "資料卷隨專案命名且非 external" "${MAIN}_backups,${MAIN}_data,${MAIN}_ntfy" \
     "$(jq -r '[.volumes[] | if .external then "external" else .name end] | sort | join(",")' "$work/config.json")"
+same "預設不發布後台" 5180,80 "$(jq -r '[.services[].ports[].target] | unique | reverse | join(",")' "$work/config.json")"
+same "後台只綁定指定位址" 127.0.0.1:5195 "$(compose_admin config --format json | jq -r '.services.app.ports[] | select(.target == 5182) | "\(.host_ip):\(.published)"')"
 
 step "乾淨部署"
 compose up -d --build --wait
@@ -64,9 +81,11 @@ api /api/tasks -d '{"requestId":"t1","title":"部署測試：更新憑證","dueD
 api /api/tasks/1/status -d '{"requestId":"t2","expectedVersion":1,"status":"Done"}' >/dev/null
 same "手機頁預設關閉" 404 "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5190/)"
 echo 'NextCueX__AllowedOrigins=http://127.0.0.1:5190' >> "$work/env"
+sed -i '/^NextCueX__Clients__/d' "$work/env" # 首次啟動已匯入，之後的步驟都不再依賴
 save_logs
 compose down
 compose up -d --wait
+same "移除舊設定後原 token 仍可使用" 200 "$(access "$token")"
 same "原編號與狀態" "部署測試：更新憑證 Done 2027-01-01 週五" "$(api /api/tasks/1 | jq -r '.task | "\(.title) \(.status) \(.dueDate) \(.dueWeekday)"')"
 same "歷程與來源" "Created:deploy-test,StatusChanged:deploy-test" "$(api /api/tasks/1/events | jq -r '[.events[] | "\(.type):\(.client)"] | join(",")')"
 
@@ -92,6 +111,33 @@ same "匯入六筆" 7 "$(total)"
 scripts/admin.sh import --commit < $samples/md-001-006.md >> "$work/preview"
 same "重複匯入新增零筆" 7 "$(total)"
 
+step "後台"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -keyout "$work/admin.key" -out "$work/admin.crt" \
+    -subj /CN=nextcuex-test -addext 'subjectAltName=IP:127.0.0.1' 2>/dev/null
+chmod 644 "$work/admin.key" # 只在測試使用。正式環境改為由 UID 1654 擁有
+password=$(openssl rand -hex 12)
+(umask 077; printf '%s' "$password" > "$work/password")
+scripts/admin.sh admin-init "$work/password" > /dev/null 2>&1
+refuses "不可重複建立管理員" "管理員已存在" scripts/admin.sh admin-init "$work/password"
+save_logs
+compose_admin up -d --wait
+same "HTTPS 可開啟登入頁" 200 "$(admin_code /admin/)"
+for file in theme.js app.js js/{api,ui,clients,pages}.js app.css icon.svg icon-dark.svg; do same "提供後台 $file" 200 "$(admin_code "/admin/$file")"; done
+same "原埠沒有後台" "404 404" "$(for path in /admin/ /admin/api/session; do curl -s -o /dev/null -w '%{http_code} ' "http://127.0.0.1:5190$path"; done | xargs)"
+same "後台埠沒有待辦" 404 "$(admin_code /api/tasks -H "Authorization: Bearer $token")"
+same "後台埠不接受 HTTP" 000 "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5195/admin/ || true)"
+same "經代理轉送的請求被拒絕" 403 "$(admin_code /admin/ -H 'X-Forwarded-For: 192.168.1.2')"
+same "其他網域被拒絕" 403 "$(admin_code /admin/ -H 'Host: example.com')"
+same "未登入不可讀取" 401 "$(admin_code /admin/api/clients)"
+same "Client 的 token 不可登入後台" 401 "$(admin_code /admin/api/clients -H "Authorization: Bearer $token")"
+csrf=$(admin /admin/api/session | jq -r .csrfToken)
+same "登入" 204 "$(admin_code /admin/api/login -d "{\"password\":\"$password\"}")"
+csrf=$(admin /admin/api/session | jq -r .csrfToken)
+admin /admin/api/clients -d '{"requestId":"a1","name":"每日摘要","auth":"Bearer","access":"ReadOnly"}' > "$work/created"
+reader=$(jq -r .token "$work/created") reader_id=$(jq -r .client.id "$work/created")
+same "新 Client 可讀取" 200 "$(access "$reader")"
+same "名單與匯入結果" "deploy-test:ReadWrite,每日摘要:ReadOnly" "$(admin /admin/api/clients | jq -r '[.items[] | "\(.name):\(.access)"] | join(",")')"
+
 step "備份與異機副本"
 for _ in $(seq 30); do api /api/status | jq -e .lastBackupAtUtc >/dev/null && break; sleep 1; done
 same "排程已自動備份" 1 "$(in_volume 'ls /backups/*-daily.db | wc -l' | tr -d ' ')"
@@ -109,11 +155,17 @@ same "再次送達後警告解除" "" "$(api /api/status | jq -r '.warnings | jo
 same "副本內容相同" "$(in_volume "sha256sum < /backups/$name")" "$(sha256sum < "$offsite/$name")"
 
 step "由異機副本還原到獨立環境"
+version=$(admin /admin/api/clients | jq --argjson id "$reader_id" '.items[] | select(.id == $id) | .version')
+same "在備份之後刪除 Client" 200 "$(admin_code "/admin/api/clients/$reader_id" -X DELETE -d "{\"requestId\":\"a2\",\"expectedVersion\":$version}")"
+same "刪除後立即失效" 401 "$(access "$reader")"
 original=$(in_volume 'cat /data/nextcuex.db* | sha256sum')
 use $RESTORE 5191
 scripts/admin.sh restore "$offsite/$name" | tee "$work/restore"
 grep -q '待辦 7 筆、歷程 8 筆' "$work/restore" || fail "還原筆數不符"
+grep -q '每日摘要　Bearer Token　唯讀　啟用中' "$work/restore" || fail "還原時沒有列出會恢復的 Client"
+grep -q '重新撤銷' "$work/restore" || fail "還原時沒有提示核對權限"
 compose up -d --wait
+same "舊備份會恢復已刪除的 Client" 200 "$(access "$reader")"
 same "中文與期限" "更新 NAS 憑證 2026-12-26 週六" "$(api /api/tasks/2 | jq -r '.task | "\(.title) \(.dueDate) \(.dueWeekday)"')"
 api /mcp -H 'Accept: application/json, text/event-stream' \
     -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_task","arguments":{"title":"還原後由 MCP 新增","requestId":"mcp-1"}}}' > "$work/mcp"
@@ -123,6 +175,41 @@ save_logs
 compose down -v
 use $MAIN 5190
 same "正式副本未改變" "$original" "$(in_volume 'cat /data/nextcuex.db* | sha256sum')"
+same "正式環境的撤銷不受影響" 401 "$(access "$reader")"
+
+step "由舊版升級，再以舊映像與升級前備份回退"
+git cat-file -e "$OLD_COMMIT" 2>/dev/null || git fetch -q --depth 1 origin "$OLD_COMMIT"
+git archive "$OLD_COMMIT" | docker build -q --build-arg VERSION=0.0.0 -t nextcuex:0.0.0 - > /dev/null
+printf 'NextCueX__Clients__0__Name=deploy-test\nNextCueX__Clients__0__Token=%s\nNextCueX__Clients__0__Access=ReadWrite\n' "$token" > "$work/env.old"
+use $RESTORE 5191
+export NEXTCUEX_ENV_FILE="$work/env.old" NEXTCUEX_VERSION=0.0.0
+compose up -d --wait --no-build
+api /api/tasks -d '{"requestId":"u1","title":"舊版建立"}' >/dev/null
+before=$(scripts/admin.sh backup | sed -n 's/^備份完成：//p')
+save_logs
+export NEXTCUEX_VERSION=0.0.1
+compose up -d --wait --no-build
+same "升級後沿用原 token 與資料" "0.0.1 舊版建立" "$(api /api/status | jq -r .version) $(api /api/tasks/1 | jq -r .task.title)"
+same "升級時另有自動備份" 1 "$(in_volume 'ls /backups/*pre-clients* | wc -l' | tr -d ' ')"
+api /api/tasks -d '{"requestId":"u1","title":"舊版建立"}' >/dev/null
+same "升級前的請求重送不會重複建立" 1 "$(total)"
+api /api/tasks -d '{"requestId":"u2","title":"升級後新增"}' >/dev/null
+save_logs
+compose stop
+export NEXTCUEX_VERSION=0.0.0
+if compose up -d --wait --no-build 2>/dev/null; then fail "舊映像不應開啟新結構"; fi
+compose logs app | grep -q 資料庫來自較新版本 || fail "舊映像失敗的原因不符"
+echo "通過：舊映像拒絕開啟新結構"
+save_logs
+compose stop
+scripts/admin.sh restore "$before" --replace
+compose up -d --wait --no-build
+same "回退後的版本與內容" "0.0.0 1 舊版建立" "$(api /api/status | jq -r .version) $(total) $(api /api/tasks/1 | jq -r .task.title)"
+same "升級後新增的內容仍保留在換下的檔案" 1 "$(in_volume 'cat /data/replaced/*/nextcuex.db* | grep -c 升級後新增 | sed "s/[1-9][0-9]*/1/"')"
+save_logs
+compose down -v
+export NEXTCUEX_ENV_FILE="$work/env" NEXTCUEX_VERSION=0.0.1
+use $MAIN 5190
 
 step "升級失敗後以舊映像與升級前備份回復"
 before=$(scripts/admin.sh backup | sed -n 's/^備份完成：//p')
@@ -133,6 +220,7 @@ if NEXTCUEX_VERSION=0.0.2 compose up -d --wait --no-build 2>/dev/null; then fail
 compose stop
 scripts/admin.sh restore "$before" --replace
 compose up -d --wait --no-build
+same "未指定後台設定檔時後台關閉" 000 "$(admin_code /admin/ 2>/dev/null || true)"
 same "回復後的版本與筆數" "0.0.1 7" "$(api /api/status | jq -r .version) $(total)"
 same "被換下的檔案仍保留" broken "$(in_volume 'cat /data/replaced/*/nextcuex.db')"
 
@@ -208,7 +296,7 @@ save_logs
 grep -q 每日備份完成 "$work/logs" || fail "沒有收集到日誌，檢查無效"
 ntfy_token=$(sed -n 's/^NextCueX__Ntfy__Token=//p' "$work/env")
 [ -n "$ntfy_token" ] && [ -n "$phone" ] || fail "沒有取得通知憑證，檢查無效"
-for secret in "$token" "$ntfy_token" "$phone" hunter2 憑證 "NAS 登入"; do
+for secret in "$token" "$reader" "$password" "$ntfy_token" "$phone" hunter2 憑證 "NAS 登入"; do
     if grep -qF -- "$secret" "$work/logs"; then fail "日誌出現敏感內容"; fi
 done
 echo "通過：日誌檢查"

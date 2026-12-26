@@ -20,11 +20,17 @@ public static class WebPage
                 {
                     // 每次向服務確認版本，升級後手機不會混用新舊檔案。
                     file.Context.Response.Headers.CacheControl = "no-cache";
-                    file.Context.Response.Headers.ContentSecurityPolicy = ContentPolicy;
-                    file.Context.Response.Headers.XContentTypeOptions = "nosniff";
-                    file.Context.Response.Headers["Referrer-Policy"] = "no-referrer";
+                    AddSecurityHeaders(file.Context.Response.Headers);
                 },
             });
         });
+    }
+
+    // 手機頁與後台共用的安全標頭。
+    public static void AddSecurityHeaders(IHeaderDictionary headers)
+    {
+        headers.ContentSecurityPolicy = ContentPolicy;
+        headers.XContentTypeOptions = "nosniff";
+        headers["Referrer-Policy"] = "no-referrer";
     }
 }
