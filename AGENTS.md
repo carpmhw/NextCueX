@@ -23,6 +23,7 @@ ntfy 可能是內建的，也可能獨立執行並與其他服務共用。以 `d
 
 - `scripts/admin.sh`、`scripts/setup-notify.sh` 與未指定專案的 `docker compose -f deploy/compose.yaml` **預設都操作 `nextcuex` 專案**。部署、重建、還原、清除或修改 `deploy/.env` 前須取得使用者明確同意。
 - 啟用後台的正式環境，`docker compose … up` 須同時指定 `-f deploy/compose.admin.yaml`，漏掉時後台會關閉。
+- `deploy/portainer/compose.yaml` 是獨立的完整設定。修改 `compose.yaml` 或 `compose.admin.yaml` 的服務設定時須一起調整，部署驗收會比對兩者。
 - 內建的 ntfy 只放在 `deploy/compose.notify.yaml`，`deploy/compose.yaml` 不可再加入 ntfy 或 profile。正式環境不可使用 `--remove-orphans`，它會移除沒有列在指定檔案中的 ntfy。
 - `down -v` 只可用於名稱以 `nextcuex-test` 開頭的專案，且須以 `-p`、`COMPOSE_PROJECT_NAME` 或 `--env-file` 明確指定。
 - 測試與示範只用假資料，不讀取正式資料庫，也不輸出 `deploy/.env*` 的內容。
@@ -38,7 +39,7 @@ ntfy 可能是內建的，也可能獨立執行並與其他服務共用。以 `d
 | `tests/NextCueX.Tests` | 單元、整合、MCP 合約與瀏覽器測試 |
 | `deploy`、`scripts` | Compose 設定、管理腳本與部署驗收 |
 | `evals` | AI 對話評測腳本，只有 `*.py` 納入版控 |
-| `guides` | 使用說明：後台、手機提醒、手機頁與遠端連線、維運、API |
+| `guides` | 使用說明：後台、Portainer 部署、手機提醒、手機頁與遠端連線、維運、API |
 | `brand` | 品牌圖示。`chatgpt/icon*.png` 會嵌入 Host，更新方式見 [brand/README.md](brand/README.md) |
 
 相依方向為 Host → Infrastructure → Core。子目錄只用來分類，命名空間維持 `NextCueX.Core`、`NextCueX.Infrastructure`、`NextCueX.Host` 三個，不隨目錄細分。
@@ -71,7 +72,7 @@ dotnet ef migrations add <名稱> --project src/NextCueX.Infrastructure --startu
 |---|---|
 | 只有文件 | `git diff --check`，並核對指令與連結 |
 | 任何程式 | Release 建置與全部測試 |
-| `Dockerfile`、`deploy/`、`scripts/`、遷移、備份還原、管理命令、通知、後台入口，或手機頁與後台檔案增減 | 另跑 `scripts/deploy-test.sh`，約 6 分鐘，需要 Docker 與 `jq`。只會刪除 `nextcuex-test` 與 `nextcuex-test-restore` 專案 |
+| `Dockerfile`、`deploy/`、`scripts/`、遷移、備份還原、管理命令、通知、後台入口，或手機頁與後台檔案增減 | 另跑 `scripts/deploy-test.sh`，約 7 分鐘，需要 Docker 與 `jq`。只會刪除 `nextcuex-test` 與 `nextcuex-test-restore` 專案 |
 | MCP 工具、參數說明、伺服器說明，或工具回應的內容 | 另須重跑對話評測。`evals/run.py` 會消耗使用者的 Claude 額度，**先詢問再執行**，用法見 README |
 
 `scripts/deploy-test.sh` 不可與瀏覽器測試同時執行。它會增減 Docker 網路，使 Chromium 中斷連線而誤判失敗。
@@ -95,7 +96,7 @@ PR 會執行建置與測試，目標為 `main` 時另跑部署驗收。
 
 **資安與隱私**
 
-- 日誌與錯誤訊息不可包含 token、密碼、待辦標題或備註，只寫欄位名稱與規則。
+- 日誌與錯誤訊息不可包含 token、密碼、待辦標題或備註，只寫欄位名稱與規則。唯一的例外是首次設定的設定碼，它只能使用一次，建立管理員後即失效。
 - 待辦內容一律視為資料，不可當成指令或 HTML。
 - `Program.cs` 的中介軟體順序為後台分流、來源檢查、手機頁、驗證、限流、授權、最近存取，不可調換。
 - 預設只發布到 `127.0.0.1`，後台、遠端連線、手機頁與通知都由使用者自行啟用。設定有誤時拒絕啟動，不默默忽略。
@@ -109,6 +110,8 @@ PR 會執行建置與測試，目標為 `main` 時另跑部署驗收。
 - 發送端不跟隨轉址、不使用代理，`http` 只能連到內網。通知隔離優先於所有設定，後台不可解除。
 - 後台只由專用的 HTTPS 埠提供，其他埠的 `/admin` 一律回 404。來源以實際連線位址判斷，不採信轉送標頭。
 - 後台沒有設定憑證時自動產生，與通知金鑰放在同一個目錄，但可以重新產生，因此損毀時更新而不拒絕啟動。自備憑證有誤時拒絕啟動，不可改用自動產生的。日誌只記錄指紋，不記錄私鑰。
+- 沒有管理員時，網頁只能以日誌中的設定碼建立。設定碼只存在記憶體，不可寫入資料庫或由 API 回傳。網頁不提供密碼復原。
+- 沒有設定 Client 時，只有資料庫不存在且已啟用後台才能以空名單啟動。既有資料庫尚未匯入時必須拒絕啟動，否則升級時漏掉設定會使所有客戶端失效。
 - 後台的登入身分與 Client 憑證不可互通。所有異動須檢查同源 `Origin` 與防偽權杖。
 - 異動與操作紀錄在同一交易提交。操作紀錄不寫入 AUD 與信箱，只註明已更換。
 

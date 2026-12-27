@@ -7,7 +7,7 @@ const ACTIONS = {
   ImportNotifications: '匯入', UpdateNotifications: '編輯', TestNotificationConnection: '測試連線', SendTestNotification: '傳送測試通知', ResetNotifications: '在主機清除憑證',
 };
 const RESULTS = {
-  LOGIN_FAILED: '密碼不正確', PASSWORD_MISMATCH: '目前密碼不正確', PASSWORD_INVALID: '新密碼不符規則', VERSION_CONFLICT: '已被其他操作修改',
+  LOGIN_FAILED: '密碼不正確', SETUP_CODE_INVALID: '設定碼不正確', SETUP_COMPLETED: '已有管理員', PASSWORD_MISMATCH: '目前密碼不正確', PASSWORD_INVALID: '密碼不符規則', VERSION_CONFLICT: '已被其他操作修改',
   CLIENT_NOT_FOUND: '已不存在', CLIENT_NAME_INVALID: '名稱無效', CLIENT_NAME_TAKEN: '名稱重複', CLIENT_AUTH_INVALID: '驗證方式不符',
   CLIENT_AUDIENCE_INVALID: 'AUD 無效', CLIENT_AUDIENCE_TAKEN: 'AUD 重複', CLIENT_EMAIL_INVALID: '信箱無效', CLOUDFLARE_TEAM_MISSING: '未設定 Cloudflare 團隊',
   NOTIFY_URL_INVALID: '網址無效', NOTIFY_TOPIC_INVALID: 'Topic 無效', NOTIFY_TOKEN_INVALID: 'Token 無效或未填', NOTIFY_CLIENT_ID_INVALID: 'Client ID 無效或未填',
@@ -70,6 +70,30 @@ export function renderLogin(page, done) {
       if (error.textContent) input.select();
     },
   }, el('h2', {}, '管理員登入'), userName(), field('密碼', input), error, submit));
+}
+
+// 首次設定。done 在建立管理員並登入後執行。
+export function renderSetup(page, done) {
+  const code = el('input', { name: 'code', required: true, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false' });
+  const next = password('password', 'new-password', { minlength: 8, maxlength: 200 });
+  const repeat = password('repeat', 'new-password', { enterkeyhint: 'go' });
+  const error = el('p', { class: 'error', role: 'alert' });
+  const submit = el('button', { type: 'submit', class: 'primary' }, '建立並登入');
+  page.append(el('form', {
+    class: 'panel pad narrow',
+    onsubmit: async event => {
+      event.preventDefault();
+      flag(repeat);
+      if (next.value !== repeat.value) return flag(repeat, '兩次輸入的密碼不同。');
+      await busy(submit, async () => {
+        await api('POST', '/setup', { code: code.value, password: next.value });
+        await done();
+      }, error);
+      if (error.textContent) code.select();
+    },
+  }, el('h2', {}, '建立管理員'),
+  el('p', {}, '設定碼在服務日誌中，每次重新啟動都會更換。如果先前已經建立過管理員，請先停止服務，確認資料夾是否正確。'),
+  field('設定碼', code), userName(), field('密碼（至少 8 字元）', next), field('再次輸入密碼', repeat), error, submit));
 }
 
 // 修改密碼。成功後所有登入都失效，由 done 切換到登入畫面。

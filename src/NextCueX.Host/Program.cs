@@ -51,8 +51,8 @@ var isolated = app.Services.GetRequiredService<NotificationOptions>().Isolated;
 var protector = app.Services.GetRequiredService<ICredentialProtector>();
 // 隔離時不讀取通知設定、不解密，也不標記完成，日後解除時才會照常移轉。
 var channel = isolated ? null : LegacyNotifications.Read(paths, app.Configuration, protector, app.Services.GetRequiredService<NotificationOptions>());
-var imported = LegacyClients.Import(paths, clock, app.Configuration);
-if (imported is not null)
+var imported = LegacyClients.Import(paths, clock, app.Configuration, allowEmpty: portal is not null);
+if (imported > 0)
     app.Logger.LogInformation("已將 {Count} 個 Client 匯入資料庫，之後以資料庫為準，請從部署設定移除 NextCueX:Clients", imported);
 else if (LegacyClients.IsConfigured(app.Configuration))
     app.Logger.LogWarning("部署設定仍有 NextCueX:Clients，但已不再使用，修改不會生效，請移除");
@@ -82,7 +82,8 @@ using (var scope = app.Services.CreateScope())
         throw new InvalidOperationException($"{error.Message}請還原對應的金鑰目錄，或先以 NextCueX:NotificationIsolation 啟動核對資料，拒絕啟動。金鑰無法找回時，可在主機執行 reset-notifications 清除通知憑證，再到後台重填。");
     }
     if (portal is not null && !db.AdminUsers.Any())
-        app.Logger.LogWarning("後台已啟用，但尚未建立管理員，請在主機執行 admin-init");
+        // 日誌不記錄憑證，設定碼是唯一的例外：只能用一次，建立管理員後就沒有用途。
+        app.Logger.LogWarning("尚未建立管理員，請開啟後台並輸入設定碼 {Code}，重新啟動後會更換", app.Services.GetRequiredService<AdminSetup>().Begin());
     if (portal is null && !db.Clients.Any())
         app.Logger.LogWarning("沒有任何 Client，且未啟用後台，所有待辦存取都會被拒絕");
 }

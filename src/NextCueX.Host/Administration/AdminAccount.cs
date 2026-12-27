@@ -6,7 +6,7 @@ using NextCueX.Infrastructure;
 
 namespace NextCueX.Host;
 
-/// <summary>唯一的管理員帳號。只能由主機命令建立或復原，網頁只能登入與修改密碼。</summary>
+/// <summary>唯一的管理員帳號。由主機命令或首次設定建立，忘記密碼只能在主機復原。</summary>
 public sealed class AdminAccount(UserManager<IdentityUser> users)
 {
     public const int MinimumLength = 8;
@@ -30,8 +30,14 @@ public sealed class AdminAccount(UserManager<IdentityUser> users)
     public async Task<IdentityUser?> CheckAsync(string? password) =>
         await FindAsync() is { } user && !string.IsNullOrEmpty(password) && await users.CheckPasswordAsync(user, password) ? user : null;
 
-    // 建立管理員。
-    public async Task CreateAsync(string password) => Check(await users.CreateAsync(new IdentityUser(AuditEntry.Admin), password));
+    // 建立管理員並回傳帳號。
+    public async Task<IdentityUser> CreateAsync(string? password)
+    {
+        CheckLength(password);
+        var user = new IdentityUser(AuditEntry.Admin);
+        Check(await users.CreateAsync(user, password!));
+        return user;
+    }
 
     // 換上新密碼並更新安全戳，既有工作階段隨之失效。
     public async Task SetPasswordAsync(IdentityUser user, string? password)

@@ -81,6 +81,7 @@ public static class AdminSessionSetup
     {
         services.AddSingleton<AdminSessions>();
         services.AddSingleton<AdminAttempts>();
+        services.AddSingleton<AdminSetup>();
         // 工作階段本來就不跨重新啟動，金鑰也不寫入磁碟。
         services.AddDataProtection().UseEphemeralDataProtectionProvider();
         services.AddAntiforgery(options =>

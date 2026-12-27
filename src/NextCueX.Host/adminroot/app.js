@@ -1,7 +1,7 @@
 import { api, onUnauthorized, session } from './js/api.js';
 import { renderClients } from './js/clients.js';
 import { renderNotifications } from './js/notifications.js';
-import { renderAccount, renderHistory, renderLogin, renderOverview } from './js/pages.js';
+import { renderAccount, renderHistory, renderLogin, renderOverview, renderSetup } from './js/pages.js';
 import { $, dismiss, el, notify } from './js/ui.js';
 
 const nav = $('nav');
@@ -18,7 +18,7 @@ async function render() {
   const page = el('div', { id: 'page' });
   const top = [el('h1', {}, state.signedIn ? link.textContent : 'NextCueX 管理後台')];
   let list;
-  if (!state.signedIn) renderLogin(page, signedIn);
+  if (!state.signedIn) (state.setupRequired ? renderSetup : renderLogin)(page, signedIn);
   else if (link.hash === '#history') await renderHistory(page);
   else if (link.hash === '#notifications') await renderNotifications(page, render);
   else if (link.hash === '#account') renderAccount(page, () => leave('密碼已更新，請以新密碼登入。'));
@@ -71,7 +71,7 @@ async function leave(message) {
   $('#field-password')?.focus();
 }
 
-onUnauthorized(() => leave('登入已失效，請重新登入。'));
+onUnauthorized(() => leave(state.setupRequired ? '服務已重新啟動，請使用日誌中新的設定碼。' : '登入已失效，請重新登入。'));
 logout.addEventListener('click', () => attempt(async () => {
   await api('POST', '/logout');
   await leave('已登出。');
