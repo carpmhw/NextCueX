@@ -98,14 +98,14 @@ MCP 端點為 `http://127.0.0.1:5180/mcp`（Streamable HTTP），使用與 REST 
 
 | 功能 | 用途 | 需要準備 |
 |---|---|---|
-| [後台](guides/admin.md) | 新增客戶端、調整權限、撤銷憑證、設定手機通知與查閱操作紀錄 | 可信任的內網、HTTPS 憑證 |
+| [後台](guides/admin.md) | 新增客戶端、調整權限、撤銷憑證、設定手機通知與查閱操作紀錄 | 可信任的內網 |
 | [手機提醒](guides/notifications.md) | 在指定時間通知手機，也可開啟早報與週報 | 後台、Android 手機、手機連得到的網址 |
 | [手機頁](guides/mobile-remote.md#手機頁) | 在家用手機瀏覽與編輯待辦 | 可信任的區域網路 |
 | [遠端連線](guides/mobile-remote.md#遠端連線) | 讓 ChatGPT 等外部客戶端使用 | Cloudflare 網域與 Tunnel |
 
 ## 維運
 
-資料放在 `data` 與 `backups` 資料卷，通知憑證的金鑰放在 `keys`，重建容器不受影響。
+資料放在 `data` 與 `backups` 資料卷，通知憑證的金鑰與自動產生的後台憑證放在 `keys`，重建容器不受影響。
 
 ```bash
 docker compose -f deploy/compose.yaml stop            # 停止，主機重新開機後也不會自動啟動

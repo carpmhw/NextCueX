@@ -123,7 +123,7 @@ docker compose -f deploy/compose.yaml -f deploy/compose.notify.yaml rm -sf ntfy
 
 ## 通知金鑰
 
-通知憑證加密後存在資料庫，金鑰放在獨立的 `keys` 資料卷，**不包含在備份中**。第一次儲存通知設定，以及之後更換憑證時，請匯出一份，並與資料庫備份分開保存。舊金鑰仍用來解密，不可刪除目錄中的檔案：
+通知憑證加密後存在資料庫，金鑰放在獨立的 `keys` 資料卷，**不包含在備份中**。第一次儲存通知設定，以及之後更換憑證時，請匯出一份，並與資料庫備份分開保存。舊金鑰仍用來解密，不可刪除目錄中的 `key-*.xml`。後台使用自動產生的憑證時，匯出檔也包含它的私鑰：
 
 ```bash
 (umask 077; docker compose -f deploy/compose.yaml exec -T app tar -C /keys -cf - . > nextcuex-keys.tar)

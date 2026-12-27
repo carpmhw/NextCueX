@@ -11,7 +11,7 @@ namespace NextCueX.Host;
 /// 後台專用的 HTTPS 入口。與待辦使用不同的連接埠，公開 Tunnel 只指向原本的埠，因此從外部無法到達，
 /// 而不是只靠路徑隱藏。
 /// </summary>
-public sealed record AdminPortal(string Host, int Port, IReadOnlyList<IPNetwork> Sources, X509Certificate2 Certificate, X509Certificate2Collection Chain)
+public sealed record AdminPortal(string Host, int Port, IReadOnlyList<IPNetwork> Sources, X509Certificate2 Certificate, X509Certificate2Collection Chain, string? Renewal)
 {
     public const string Path = "/admin";
     const string Section = "NextCueX:Admin";
@@ -26,7 +26,7 @@ public sealed record AdminPortal(string Host, int Port, IReadOnlyList<IPNetwork>
     static readonly string[] ForwardingHeaders = ["Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "CF-Connecting-IP", "CF-Ray"];
 
     // 讀取設定，全部留空代表關閉。只填一部分或範圍過寬時拒絕啟動，不以較寬鬆的方式執行。
-    public static AdminPortal? Read(IConfiguration configuration)
+    public static AdminPortal? Read(IConfiguration configuration, string keyDirectory, TimeProvider clock)
     {
         var section = configuration.GetSection(Section);
         if (!section.GetChildren().Any(setting => !string.IsNullOrWhiteSpace(setting.Value)))
@@ -44,7 +44,16 @@ public sealed record AdminPortal(string Host, int Port, IReadOnlyList<IPNetwork>
         if (configuration.GetValue<bool>("ForwardedHeaders_Enabled"))
             throw new InvalidOperationException("啟用後台時不可使用 ForwardedHeaders_Enabled，拒絕啟動。");
 
-        var (certificate, key) = (ReadPem(section, "CertificateFile"), ReadPem(section, "KeyFile"));
+        // 兩項都留空才自動產生。只填一項視為自備憑證設定有誤，不改用自簽，否則填錯路徑也不會發現。
+        string certificate, key;
+        string? renewal = null;
+        if (string.IsNullOrWhiteSpace(section["CertificateFile"]) && string.IsNullOrWhiteSpace(section["KeyFile"]))
+        {
+            (certificate, renewal) = AdminCertificate.Prepare(keyDirectory, host, clock);
+            key = certificate;
+        }
+        else
+            (certificate, key) = (ReadPem(section, "CertificateFile"), ReadPem(section, "KeyFile"));
         var chain = new X509Certificate2Collection();
         try
         {
@@ -57,7 +66,7 @@ public sealed record AdminPortal(string Host, int Port, IReadOnlyList<IPNetwork>
             throw Invalid("CertificateFile", "不是有效的 PEM 憑證");
         try
         {
-            return new(host, port, sources, X509Certificate2.CreateFromPem(certificate, key), chain);
+            return new(host, port, sources, X509Certificate2.CreateFromPem(certificate, key), chain, renewal);
         }
         catch (Exception error) when (error is CryptographicException or ArgumentException)
         {
@@ -97,6 +106,15 @@ public sealed record AdminPortal(string Host, int Port, IReadOnlyList<IPNetwork>
     {
         host.UseUrls($"{configuration["Urls"]};https://0.0.0.0:{Port}");
         host.ConfigureKestrel(kestrel => kestrel.ConfigureHttpsDefaults(https => (https.ServerCertificate, https.ServerCertificateChain) = (Certificate, Chain)));
+    }
+
+    // 列出指紋，自簽憑證無法由瀏覽器驗證，這是確認沒有連到其他主機的唯一方法。憑證是公開資訊，私鑰不可記錄。
+    public void LogCertificate(ILogger logger)
+    {
+        if (Renewal is not null)
+            logger.LogWarning("已自動產生後台憑證，原因：{Reason}。瀏覽器開啟時須確認一次", Renewal);
+        logger.LogInformation("後台憑證的 SHA-256 指紋：{Fingerprint}，到期日：{Expires:yyyy-MM-dd}",
+            Certificate.GetCertHashString(HashAlgorithmName.SHA256).ToLowerInvariant(), Certificate.NotAfter.ToUniversalTime());
     }
 
     // 判斷請求是否符合入口條件。以實際連線為準，不採信任何標頭宣稱的來源或協定。

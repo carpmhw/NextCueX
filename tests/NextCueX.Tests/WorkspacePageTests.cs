@@ -776,23 +776,33 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
         await Expect(Sheet(page)).ToBeVisibleAsync();
     }
 
+    // 以瀏覽器的時鐘控制 400 毫秒的保護時間。使用真實時間時，主機較慢就會超過而誤判失敗。
     [Theory]
-    [InlineData(60)]
-    [InlineData(150)]
-    [InlineData(300)]
-    public async Task 快速點相鄰兩筆時_不會誤完成上移的第三筆(int delay)
+    [InlineData(0)]
+    [InlineData(200)]
+    [InlineData(399)]
+    public async Task 清單上移後片刻內的點擊不會誤完成下一筆(int delay)
     {
         foreach (var title in new[] { "甲", "乙", "丙" })
             await _app.Add(title, new { dueDate = "2026-12-22" });
         var page = await Login();
+        await page.Clock.InstallAsync();
+        await page.Clock.PauseAtAsync(DateTime.UtcNow.AddMinutes(1));
         var first = (await page.Locator(".done").Nth(0).BoundingBoxAsync())!;
         var second = (await page.Locator(".done").Nth(1).BoundingBoxAsync())!;
         await page.Mouse.ClickAsync(first.X + 20, first.Y + 25);
-        await page.WaitForTimeoutAsync(delay);
+        await Shows(page, [2, 3]);
+        await page.Clock.RunForAsync(delay);
         await page.Mouse.ClickAsync(second.X + 20, second.Y + 25);
-        await page.WaitForTimeoutAsync(700);
+        await page.WaitForTimeoutAsync(300);
         Assert.Equal("Done", (string?)(await _app.Task(1))["status"]);
         Assert.Equal("Inbox", (string?)(await _app.Task(3))["status"]);
+
+        // 保護時間結束後恢復接受點擊
+        await page.Clock.RunForAsync(400 - delay);
+        await page.Mouse.ClickAsync(second.X + 20, second.Y + 25);
+        await Shows(page, [2]);
+        Assert.Equal("Done", (string?)(await _app.Task(3))["status"]);
     }
 
     [Fact]

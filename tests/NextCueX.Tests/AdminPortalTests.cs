@@ -112,6 +112,7 @@ public class AdminPortalTests
         using var app = TestApp.ForAdmin();
         app.Settings = [.. app.Settings, ($"NextCueX:Admin:{key}", value)];
         Assert.Contains($"NextCueX:Admin:{key}", Assert.ThrowsAny<InvalidOperationException>(() => app.Restart()).Message);
+        Assert.False(File.Exists(Path.Combine(app.KeyPath, "admin.pem"))); // 自備憑證有誤時不可默默改用自簽
     }
 
     [Fact]
