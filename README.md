@@ -114,7 +114,7 @@ docker compose -f deploy/compose.yaml up -d --wait    # 修改 deploy/.env 後�
 scripts/admin.sh backup                               # 立即備份，平時每天自動執行
 ```
 
-啟用後台後，`docker compose … up` 都要加上 `-f deploy/compose.admin.yaml`，否則後台會關閉。
+啟用後台後，`docker compose … up` 都要加上 `-f deploy/compose.admin.yaml`，否則後台會關閉。使用內建的 ntfy 時，再加上 `-f deploy/compose.notify.yaml`。
 
 > [!WARNING]
 > 備份與資料在同一台主機，硬碟故障時會一起遺失，請另外設定[異機備份](guides/operations.md#異機備份)。升級後舊版本無法開啟資料庫，還原也可能恢復已撤銷的權限並重送提醒，操作前請先閱讀對應的步驟。

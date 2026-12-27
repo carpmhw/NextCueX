@@ -9,7 +9,7 @@
 在家中區域網路以手機瀏覽、搜尋、新增與編輯待辦。預設關閉，只在 `NextCueX__AllowedOrigins` 列出的網址提供。
 
 > [!WARNING]
-> 區域網路連線使用未加密的 HTTP，token 會以明文傳送，只適合可信任的網路。不要將公開網址加入 `NextCueX__AllowedOrigins`。使用內建的 ntfy 時，`NEXTCUEX_BIND=0.0.0.0` 也會開放它的埠，仍由 ntfy 帳號保護。
+> 區域網路連線使用未加密的 HTTP，token 會以明文傳送，只適合可信任的網路。不要將公開網址加入 `NextCueX__AllowedOrigins`。使用內建的 ntfy 時，`NEXTCUEX_BIND=0.0.0.0` 也會開放它的埠，仍由 ntfy 帳號保護。變更此設定後，重建時要一併指定 `deploy/compose.notify.yaml`，否則 ntfy 仍使用原本的位址。
 
 ### 1. 啟用
 

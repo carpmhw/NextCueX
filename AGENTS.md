@@ -15,7 +15,7 @@ NextCueX 的專案開發指引。流程與授權、代碼規範、Playwright 版
 ntfy 可能是內建的，也可能獨立執行並與其他服務共用。以 `docker compose ls` 判斷，**有 `shared-ntfy` 專案就是獨立執行**：
 
 - 它使用 5183 埠，由 CueEchoes 儲存庫的 `deploy/` 維護，不屬於本專案。停止或修改會影響其他服務的通知。
-- 不可執行 `scripts/setup-notify.sh`，也不可設定 `COMPOSE_PROFILES=notify`，兩者都會啟動內建的 ntfy。
+- 不可執行 `scripts/setup-notify.sh`，也不可指定 `deploy/compose.notify.yaml`，兩者都會啟動內建的 ntfy。
 - 已停止的 `nextcuex-ntfy-1` 與 `nextcuex_ntfy` 資料卷是切換前的保留資料，刪除須取得使用者明確同意。
 - 通知目的地存在資料庫，還原的副本會照樣送到手機。還原演練須依 [guides/operations.md](guides/operations.md) 設定 `NextCueX__NotificationIsolation=true`，只移除環境設定沒有作用，也不可匯入正式的金鑰。
 
@@ -23,6 +23,7 @@ ntfy 可能是內建的，也可能獨立執行並與其他服務共用。以 `d
 
 - `scripts/admin.sh`、`scripts/setup-notify.sh` 與未指定專案的 `docker compose -f deploy/compose.yaml` **預設都操作 `nextcuex` 專案**。部署、重建、還原、清除或修改 `deploy/.env` 前須取得使用者明確同意。
 - 啟用後台的正式環境，`docker compose … up` 須同時指定 `-f deploy/compose.admin.yaml`，漏掉時後台會關閉。
+- 內建的 ntfy 只放在 `deploy/compose.notify.yaml`，`deploy/compose.yaml` 不可再加入 ntfy 或 profile。正式環境不可使用 `--remove-orphans`，它會移除沒有列在指定檔案中的 ntfy。
 - `down -v` 只可用於名稱以 `nextcuex-test` 開頭的專案，且須以 `-p`、`COMPOSE_PROJECT_NAME` 或 `--env-file` 明確指定。
 - 測試與示範只用假資料，不讀取正式資料庫，也不輸出 `deploy/.env*` 的內容。
 - 不可執行 `git clean -fdx`。`docs/`、`openspec/`、`trials/`、`artifacts/`、評測紀錄與 `deploy/.env*` 都被 Git 忽略，只存在本機，刪除後無法還原。

@@ -2,7 +2,7 @@
 
 命令都在儲存庫根目錄執行。
 
-停止、啟動與重建容器的命令見 [README](../README.md#維運)。使用後台時，`docker compose … up` 都要加上 `-f deploy/compose.admin.yaml`。
+停止、啟動與重建容器的命令見 [README](../README.md#維運)。使用後台時，`docker compose … up` 都要加上 `-f deploy/compose.admin.yaml`；使用內建的 ntfy 時，再加上 `-f deploy/compose.notify.yaml`。
 
 ## 客戶端與 token
 
@@ -53,18 +53,18 @@ scripts/copy-backups.sh 使用者@主機:目錄/
 
 ```bash
 # 準備開啟通知隔離的設定檔，演練環境才不會把提醒再送到手機
-(umask 077; grep -vE '^(COMPOSE_PROFILES|NextCueX__(Ntfy__|Summary__|NotificationIsolation))' deploy/.env > deploy/.env.restore-test)
+(umask 077; grep -vE '^NextCueX__(Ntfy__|Summary__|NotificationIsolation)' deploy/.env > deploy/.env.restore-test)
 echo 'NextCueX__NotificationIsolation=true' >> deploy/.env.restore-test
 # 還原並顯示待辦與歷程筆數
 COMPOSE_PROJECT_NAME=nextcuex-test-restore scripts/admin.sh restore <備份檔路徑>
 # 於 5181 埠核對內容
-NEXTCUEX_ENV_FILE=.env.restore-test COMPOSE_PROFILES= NEXTCUEX_PORT=5181 docker compose -p nextcuex-test-restore -f deploy/compose.yaml up -d --wait
+NEXTCUEX_ENV_FILE=.env.restore-test NEXTCUEX_PORT=5181 docker compose -p nextcuex-test-restore -f deploy/compose.yaml up -d --wait
 # 結束後刪除演練環境，不可省略 -p
 docker compose -p nextcuex-test-restore -f deploy/compose.yaml down -v
 rm deploy/.env.restore-test
 ```
 
-`NEXTCUEX_ENV_FILE` 與 `COMPOSE_PROFILES=` 都不可省略。備份包含通知的目的地，因此**一定要開啟通知隔離**，只移除環境設定不能阻止送出。演練不需要正式的金鑰，也不要匯入。
+`NEXTCUEX_ENV_FILE` 不可省略，也不要指定 `deploy/compose.notify.yaml`。備份包含通知的目的地，因此**一定要開啟通知隔離**，只移除環境設定不能阻止送出。演練不需要正式的金鑰，也不要匯入。
 
 ## 還原
 
@@ -108,13 +108,17 @@ docker compose -f deploy/compose.yaml up -d --build --wait
 
 使用後台時，啟動命令要加上 `-f deploy/compose.admin.yaml`。確認新版本穩定前，不要刪除舊映像。
 
+### 使用內建 ntfy 的既有部署
+
+0.9.0 與更早的版本由 `deploy/.env` 的 `COMPOSE_PROFILES=notify` 啟動內建的 ntfy，現在改為指定 `deploy/compose.notify.yaml`。更新儲存庫後，依[手機提醒](notifications.md#1-準備-ntfy)的命令重建一次，再刪除 `COMPOSE_PROFILES`。既有的帳號、Token 與訊息都會沿用。使用獨立的 ntfy 時不需要調整。
+
 ### 由 0.8.0 或更早的版本升級
 
 由下列版本升級時，部分設定會從 `deploy/.env` 移到資料庫，可在同一次升級完成：
 
 | 原版本 | 移入資料庫的設定 | 繼續保留的設定 |
 |---|---|---|
-| 0.8.0 或更早 | `NextCueX__Ntfy__*` | `COMPOSE_PROFILES`、`NextCueX__Summary__*` |
+| 0.8.0 或更早 | `NextCueX__Ntfy__*` | `NextCueX__Summary__*` |
 | 0.7.1 或更早 | 另有 `NextCueX__Clients__*` | `NextCueX__CloudflareTeam` |
 
 1. 升級前另外保留一份 `deploy/.env`，權限設為 `600`，回退時會用到。
@@ -198,8 +202,8 @@ docker compose -f deploy/compose.yaml exec app rm /backups/<檔名>
 已啟用手機提醒時，另外清空 ntfy 保留的通知標題，手機上的通知須自行刪除。使用獨立的 ntfy 時改在它的部署目錄執行，會一併清除其他服務的訊息：
 
 ```bash
-docker compose -f deploy/compose.yaml exec ntfy sh -c 'rm -f /var/lib/ntfy/cache.db*'
-docker compose -f deploy/compose.yaml restart ntfy
+docker compose -f deploy/compose.yaml -f deploy/compose.notify.yaml exec ntfy sh -c 'rm -f /var/lib/ntfy/cache.db*'
+docker compose -f deploy/compose.yaml -f deploy/compose.notify.yaml restart ntfy
 ```
 
 清除無法撤回已外洩的內容，密碼或憑證請立即更換。

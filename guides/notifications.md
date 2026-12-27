@@ -16,12 +16,20 @@ scripts/setup-notify.sh      # 啟動 ntfy、建立帳號，並顯示要填入�
 
 Token 與手機密碼只顯示一次。遺失時加上 `--rotate` 更換，舊的立即失效，須到後台換上新的 Token。
 
+之後重建或更新時，要同時指定 `deploy/compose.notify.yaml`，沒有使用後台時省略 `-f deploy/compose.admin.yaml`：
+
+```bash
+docker compose -f deploy/compose.yaml -f deploy/compose.admin.yaml -f deploy/compose.notify.yaml up -d --wait
+```
+
+漏掉時 ntfy 會繼續執行，但不會套用新的設定，例如 `NEXTCUEX_BIND` 的變更。Docker 會提示有 orphan 容器，不要依提示加上 `--remove-orphans`，它會移除 ntfy 容器（資料仍保留）。
+
 **使用獨立的 ntfy**
 
 在那個 ntfy 準備兩個帳號：手機帳號對主題 `todo` 只能讀取，服務帳號只能發送並建立 Token。ntfy 在同一台主機時，網址也要填區域網路 IP，例如 `http://192.168.1.10:5183`。
 
 > [!WARNING]
-> 不要設定 `COMPOSE_PROFILES=notify`，也不要執行 `scripts/setup-notify.sh`，兩者都會啟動內建的 ntfy。
+> 不要執行 `scripts/setup-notify.sh`，也不要指定 `deploy/compose.notify.yaml`，兩者都會啟動內建的 ntfy。
 
 ## 2. 在後台設定與測試
 
@@ -61,7 +69,7 @@ Token 與手機密碼只顯示一次。遺失時加上 `--rotate` 更換，舊�
 | 同一台主機，直接執行 | `http://127.0.0.1:5183` |
 | 其他主機，或在容器內執行 | `http://<服務主機的區域網路 IP>:5183`，並在 `deploy/.env` 設定 `NEXTCUEX_BIND=0.0.0.0` |
 
-使用獨立的 ntfy 時，監聽位址由那個 ntfy 設定。
+修改 `NEXTCUEX_BIND` 後，以步驟 1 的命令重建才會套用到內建的 ntfy。使用獨立的 ntfy 時，監聽位址由那個 ntfy 設定。
 
 ntfy App 無法通過 Access 的信箱登入，這個網址不要套用信箱政策，由 ntfy 的帳號保護。想多加一層時，為手機另外建立服務憑證與 **Service Auth** 政策，再於 App 的「設定 → 進階 → 自訂標頭」填入 `CF-Access-Client-Id` 與 `CF-Access-Client-Secret`。
 
@@ -107,10 +115,10 @@ ntfy 的帳號與訊息不在備份內。內建的 ntfy 遺失時重新執行 `s
 
 ## 停用
 
-在後台取消勾選「啟用通知」並儲存，設定與既有提醒都會保留。不再使用內建的 ntfy 時，另外刪除 `deploy/.env` 的 `COMPOSE_PROFILES` 與 Tunnel 的主機名稱，並移除容器：
+在後台取消勾選「啟用通知」並儲存，設定與既有提醒都會保留。不再使用內建的 ntfy 時，另外刪除 Tunnel 的主機名稱，並移除容器：
 
 ```bash
-docker compose -f deploy/compose.yaml --profile notify rm -sf ntfy
+docker compose -f deploy/compose.yaml -f deploy/compose.notify.yaml rm -sf ntfy
 ```
 
 ## 通知金鑰
