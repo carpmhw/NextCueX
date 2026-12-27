@@ -23,6 +23,7 @@ OLD_COMMIT=6074d9e243664cbe82728294c98e75186a44df93
 
 compose() { docker compose --progress quiet -f deploy/compose.yaml "$@"; }
 compose_admin() { compose -f deploy/compose.admin.yaml "$@"; }
+compose_notify() { compose -f deploy/compose.notify.yaml "$@"; }
 csrf=
 admin() {
     curl -sS --cacert "$work/admin.crt" -b "$work/jar" -c "$work/jar" -H "Origin: https://127.0.0.1:5195" -H "X-CSRF-Token: $csrf" \
@@ -38,7 +39,7 @@ fail() { echo "失敗：$*" >&2; exit 1; }
 same() { [ "$2" = "$3" ] || fail "$1：預期 $2，實際 $3"; echo "通過：$1"; }
 total() { api /api/tasks | jq .total; }
 # 容器重建後日誌會消失，因此每次重建前先收集。
-save_logs() { compose logs >> "$work/logs" 2>/dev/null; }
+save_logs() { compose_notify logs >> "$work/logs" 2>/dev/null; }
 # 確認命令失敗，且原因符合預期。
 refuses() {
     if "${@:3}" > "$work/refused" 2>&1; then fail "$1：不應成功"; fi
@@ -49,7 +50,7 @@ in_volume() { compose run --rm -T --entrypoint sh app -c "$1"; }
 FAKE_NTFY=$RESTORE-fake-ntfy
 remove_projects() {
     docker rm -f $FAKE_NTFY >/dev/null 2>&1 || true
-    COMPOSE_PROFILES=notify COMPOSE_PROJECT_NAME=$MAIN compose down -v --remove-orphans
+    COMPOSE_PROJECT_NAME=$MAIN compose_notify down -v --remove-orphans
     COMPOSE_PROJECT_NAME=$RESTORE compose down -v --remove-orphans
 }
 cleanup() {
@@ -64,7 +65,9 @@ remove_projects
 
 step "Compose 設定"
 compose config --quiet
-COMPOSE_PROFILES=notify compose config --format json > "$work/config.json"
+same "主檔不含 ntfy，留有舊的 COMPOSE_PROFILES 也一樣" "app backups,data,keys" \
+    "$(COMPOSE_PROFILES=notify compose config --format json | jq -r '"\(.services | keys | join(",")) \(.volumes | keys | join(","))"')"
+compose_notify config --format json > "$work/config.json"
 same "只發布到 127.0.0.1" 127.0.0.1 "$(jq -r '[.services[].ports[].host_ip] | unique | join(",")' "$work/config.json")"
 same "資料卷隨專案命名且非 external" "${MAIN}_backups,${MAIN}_data,${MAIN}_keys,${MAIN}_ntfy" \
     "$(jq -r '[.volumes[] | if .external then "external" else .name end] | sort | join(",")' "$work/config.json")"
@@ -255,12 +258,20 @@ echo "通過：列出備份與匯出檔，未顯示機密"
 step "手機通知"
 same "未設定時不可建立提醒" REMINDERS_DISABLED "$(curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
     http://127.0.0.1:5190/api/reminders -d '{"requestId":"n0","taskId":2,"remindAt":"2099-01-01T08:00:00+08:00"}' | jq -r .code)"
+# 拆分前由主檔啟動的 ntfy，用來驗證改用附加檔後沿用原有資料
+git show "$OLD_COMMIT:deploy/compose.yaml" > "$work/compose.old.yaml"
+old_ntfy() { docker compose --progress quiet --profile notify -f "$work/compose.old.yaml" "$@"; }
+old_ntfy up -d --wait ntfy
+old_ntfy exec -T -e NTFY_PASSWORD=before-split ntfy ntfy user add existing 2>/dev/null
+cp "$work/env" "$work/env.before"
 scripts/setup-notify.sh > "$work/notify" 2>/dev/null
 phone=$(sed -n 's/^ *密碼：//p' "$work/notify") ntfy_token=$(sed -n 's/^ *Token：//p' "$work/notify")
-same "只在設定檔記下要啟動內建的 ntfy" COMPOSE_PROFILES=notify "$(grep -iE 'notify|ntfy' "$work/env" | xargs)"
+same "初始化不修改設定檔" "$(sha256sum < "$work/env.before")" "$(sha256sum < "$work/env")"
+same "改用附加檔後沿用既有帳號" existing "$(curl -s -u existing:before-split http://127.0.0.1:5193/v1/account | jq -r .username)"
 save_logs
-export COMPOSE_PROFILES=notify
+# 刻意不加附加檔，執行中的 ntfy 應不受影響，以下的發送也以此狀態進行
 compose_admin up -d --wait
+same "漏加附加檔時 ntfy 繼續執行" running "$(docker inspect -f '{{.State.Status}}' $MAIN-ntfy-1)"
 csrf=$(admin /admin/api/session | jq -r .csrfToken)
 same "重新登入後台" 204 "$(admin_code /admin/api/login -d "{\"password\":\"$password\"}")"
 csrf=$(admin /admin/api/session | jq -r .csrfToken)
@@ -287,7 +298,7 @@ refuses "重新執行不會默默更換既有憑證" "加上 --rotate" scripts/s
 first=$(remind n1 3)
 until_state "$first" Sent 30 "到期後送出"
 same "手機收到的內容只有標題" "待辦提醒|更新 NAS 憑證|reminder-$first-v1" "$(received)"
-compose stop ntfy
+compose_notify stop ntfy
 second=$(remind n2 2)
 for _ in $(seq 30); do api "/api/reminders?taskId=2" | jq -e '.items[-1].deliveries[0].lastError' >/dev/null && break; sleep 1; done
 same "通知服務停止時記為尚未送出" "Pending 無法連線" "$(api "/api/reminders?taskId=2" | jq -r '.items[-1] | "\(.status) \(.deliveries[0].lastError)"')"
@@ -295,20 +306,19 @@ third=$(remind n3 5)
 save_logs
 compose stop app
 sleep 6
-compose start ntfy
-compose up -d --wait
+compose_notify up -d --wait
 until_state "$third" Sent 30 "停機期間到期的提醒重啟後補送"
 until_state "$second" Sent 90 "通知服務恢復後重試成功"
 same "沒有重複通知" "$(printf 'reminder-%s-v1\n' "$first" "$second" "$third")" "$(received | sed 's/.*|//' | sort)"
 
 save_logs
-compose exec -T ntfy sh -c 'rm -f /var/lib/ntfy/cache.db*'
-compose restart ntfy
+compose_notify exec -T ntfy sh -c 'rm -f /var/lib/ntfy/cache.db*'
+compose_notify restart ntfy
 for _ in $(seq 30); do [ "$(code /v1/health)" = 200 ] && break; sleep 1; done
 same "清空後不留通知標題" "200 " "$(code '/todo/json?poll=1&since=all' -u "phone:$phone") $(messages)"
 
 step "還原通知設定：先隔離核對，再分開復原金鑰"
-compose stop ntfy
+compose_notify stop ntfy
 fourth=$(remind n4 2)
 for _ in $(seq 30); do api "/api/reminders?taskId=2" | jq -e '.items[-1].deliveries[0].lastError' >/dev/null && break; sleep 1; done
 tar_keys() { compose exec -T app tar -C /keys -cf - .; }
@@ -318,9 +328,8 @@ in_volume "cat /backups/$pending" > "$work/pending.db"
 state_before=$(state "$fourth")
 [ "$state_before" = Pending ] || fail "備份前的提醒應為尚未送出，實際為 $state_before"
 use $RESTORE 5191
-export COMPOSE_PROFILES=
-cp "$work/env" "$work/env.isolated" && sed -i '/^COMPOSE_PROFILES=/d' "$work/env.isolated"
-cp "$work/env.isolated" "$work/env.restored"
+cp "$work/env" "$work/env.isolated"
+cp "$work/env" "$work/env.restored"
 echo 'NextCueX__NotificationIsolation=true' >> "$work/env.isolated"
 scripts/admin.sh restore "$work/pending.db" > "$work/restore"
 grep -q '通知設定：啟用中，目的地 http://ntfy，主題 todo，待送 1 筆' "$work/restore" || fail "還原時沒有列出通知設定"
@@ -363,15 +372,13 @@ compose up -d --wait
 same "金鑰永久遺失時，清除憑證後恢復啟動，提醒仍保留" "2 1" "$(api /api/tasks/2 | jq -r .task.id) $(api "/api/reminders?taskId=2" | jq --argjson id "$fourth" '[.items[] | select(.id == $id)] | length')"
 save_logs
 compose down -v
-export NEXTCUEX_ENV_FILE="$work/env" COMPOSE_PROFILES=notify
+export NEXTCUEX_ENV_FILE="$work/env"
 use $MAIN 5190
-compose --profile notify rm -sf ntfy
+compose_notify rm -sf ntfy
 same "停用後 ntfy 已移除" "" "$(docker ps -aq --filter "name=$MAIN-ntfy")"
-cp "$work/env" "$work/env.before"
-# 以必定失敗的 docker 取代，確認會說明原因且不動設定檔
+# 以必定失敗的 docker 取代，確認會說明原因
 printf '#!/bin/sh\necho 模擬失敗 >&2\nexit 1\n' > "$work/docker" && chmod +x "$work/docker"
 refuses "通知設定失敗時會說明" "設定未完成" env PATH="$work:$PATH" scripts/setup-notify.sh
-same "通知設定失敗時設定檔不變" "$(sha256sum < "$work/env.before")" "$(sha256sum < "$work/env")"
 
 step "日誌不含憑證與待辦內容"
 save_logs

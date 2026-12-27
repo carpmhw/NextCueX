@@ -4,7 +4,7 @@ using NextCueX.Core;
 
 namespace NextCueX.Infrastructure;
 
-/// <summary>解析 TODO.md，格式見 README「由 TODO.md 匯入」，另外檢查服務本身的限制。</summary>
+/// <summary>解析 TODO.md，格式見 guides/operations.md「由 TODO.md 匯入」，另外檢查服務本身的限制。</summary>
 public static partial class MarkdownTodo
 {
     static readonly HashSet<string> Fields =
