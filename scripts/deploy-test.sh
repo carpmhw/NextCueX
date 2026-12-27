@@ -124,8 +124,25 @@ password=$(openssl rand -hex 12)
 (umask 077; printf '%s' "$password" > "$work/password")
 scripts/admin.sh admin-init "$work/password" > /dev/null 2>&1
 refuses "不可重複建立管理員" "管理員已存在" scripts/admin.sh admin-init "$work/password"
+same "管理命令不產生後台憑證" 0 "$(in_volume 'ls /keys | grep -c admin.pem || true')"
 save_logs
+generated() { NEXTCUEX_ADMIN_CERTIFICATE='' NEXTCUEX_ADMIN_KEY='' compose_admin "$@"; }
+served() { openssl s_client -connect 127.0.0.1:5195 </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256 | sed 's/.*=//; s/://g' | tr A-F a-f; }
+generated up -d --wait
+compose exec -T app cat /keys/admin.pem > "$work/generated.pem"
+generated_key=$(sed -n '/PRIVATE KEY/{n;p;q}' "$work/generated.pem")
+sed -i '/BEGIN PRIVATE KEY/,$d' "$work/generated.pem"
+fingerprint=$(served)
+same "未設定憑證時自動產生，並可用來驗證連線" 200 "$(curl -sS --cacert "$work/generated.pem" -o /dev/null -w '%{http_code}' https://127.0.0.1:5195/admin/)"
+same "日誌列出相同的指紋" 1 "$(compose logs app | grep -cF "指紋：$fingerprint")"
+same "後台憑證只有服務可讀取" "600 1654" "$(compose exec -T app stat -c '%a %u' /keys/admin.pem)"
+save_logs
+generated up -d --wait --force-recreate
+same "重建後沿用同一張憑證" "$fingerprint" "$(served)"
+save_logs
+NEXTCUEX_ADMIN_KEY='' refuses "只設定憑證而沒有私鑰" "NextCueX:Admin:KeyFile" compose_admin run --rm app
 compose_admin up -d --wait
+same "改用自備憑證" "$(openssl x509 -in "$work/admin.crt" -noout -fingerprint -sha256 | sed 's/.*=//; s/://g' | tr A-F a-f)" "$(served)"
 same "HTTPS 可開啟登入頁" 200 "$(admin_code /admin/)"
 for file in theme.js app.js js/{api,ui,clients,notifications,pages}.js app.css icon.svg icon-dark.svg; do same "提供後台 $file" 200 "$(admin_code "/admin/$file")"; done
 same "原埠沒有後台" "404 404" "$(for path in /admin/ /admin/api/session; do curl -s -o /dev/null -w '%{http_code} ' "http://127.0.0.1:5190$path"; done | xargs)"
@@ -384,7 +401,8 @@ step "日誌不含憑證與待辦內容"
 save_logs
 grep -q 每日備份完成 "$work/logs" || fail "沒有收集到日誌，檢查無效"
 [ -n "$ntfy_token" ] && [ -n "$phone" ] || fail "沒有取得通知憑證，檢查無效"
-for secret in "$token" "$reader" "$password" "$ntfy_token" "$legacy_ntfy" "$phone" hunter2 "更新憑證" "NAS 憑證" "NAS 登入"; do
+[ -n "$generated_key" ] || fail "沒有取得後台私鑰，檢查無效"
+for secret in "$generated_key" "$token" "$reader" "$password" "$ntfy_token" "$legacy_ntfy" "$phone" hunter2 "更新憑證" "NAS 憑證" "NAS 登入"; do
     if grep -qF -- "$secret" "$work/logs"; then fail "日誌出現敏感內容"; fi
 done
 echo "通過：日誌檢查"

@@ -9,7 +9,7 @@ var builder = WebApplication.CreateBuilder(args);
 if (AdminCommands.IsCommand(args))
     return AdminCommands.Run(args, ReadPaths(builder.Configuration), builder.Configuration, TimeProvider.System, Console.OpenStandardInput(), Console.Out);
 
-var portal = AdminPortal.Read(builder.Configuration);
+var portal = AdminPortal.Read(builder.Configuration, ReadPaths(builder.Configuration).Keys, TimeProvider.System);
 portal?.Listen(builder.WebHost, builder.Configuration);
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(services => ReadPaths(services.GetRequiredService<IConfiguration>()));
@@ -45,6 +45,7 @@ builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadReq
 
 var app = builder.Build();
 var (paths, clock) = (app.Services.GetRequiredService<StoragePaths>(), app.Services.GetRequiredService<TimeProvider>());
+portal?.LogCertificate(app.Logger);
 var team = app.Services.GetRequiredService<CloudflareTeam>(); // 設定有誤時，在建立資料庫與開始監聽前就停止
 var isolated = app.Services.GetRequiredService<NotificationOptions>().Isolated;
 var protector = app.Services.GetRequiredService<ICredentialProtector>();

@@ -7,11 +7,12 @@ services:
       NextCueX__Admin__Host: ${NEXTCUEX_ADMIN_HOST:?請設定瀏覽器開啟後台時使用的網域或 IP}
       NextCueX__Admin__Port: "5182"
       NextCueX__Admin__AllowedSources: ${NEXTCUEX_ADMIN_SOURCES:?請設定允許的內網來源}
-      NextCueX__Admin__CertificateFile: /run/nextcuex/admin.crt
-      NextCueX__Admin__KeyFile: /run/nextcuex/admin.key
+      # 憑證與私鑰都沒有設定時傳入空值，由服務自動產生並存放在 keys 資料卷。只設定一項會拒絕啟動。
+      NextCueX__Admin__CertificateFile: ${NEXTCUEX_ADMIN_CERTIFICATE:+/run/nextcuex/admin.crt}
+      NextCueX__Admin__KeyFile: ${NEXTCUEX_ADMIN_KEY:+/run/nextcuex/admin.key}
     ports:
       # 只綁定指定的內網位址，不提供預設值，也不要將 Tunnel 或反向代理指向此埠。
       - "${NEXTCUEX_ADMIN_BIND:?請設定服務主機的內網 IP}:${NEXTCUEX_ADMIN_PORT:-5182}:5182"
     volumes:
-      - ${NEXTCUEX_ADMIN_CERTIFICATE:?請設定憑證檔}:/run/nextcuex/admin.crt:ro
-      - ${NEXTCUEX_ADMIN_KEY:?請設定私鑰檔}:/run/nextcuex/admin.key:ro
+      - ${NEXTCUEX_ADMIN_CERTIFICATE:-/dev/null}:/run/nextcuex/admin.crt:ro
+      - ${NEXTCUEX_ADMIN_KEY:-/dev/null}:/run/nextcuex/admin.key:ro
