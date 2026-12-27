@@ -1,6 +1,6 @@
 # AGENTS.md
 
-NextCueX 的專案開發指引。流程與授權、代碼規範、Playwright 版本與回覆語言依全域 `AGENTS.md`，這裡只寫本專案特有的事。安裝、設定、維運與 API 說明見 [README.md](README.md)。
+NextCueX 的專案開發指引。流程與授權、代碼規範、Playwright 版本與回覆語言依全域 `AGENTS.md`，這裡只寫本專案特有的事。安裝與常用指令見 [README.md](README.md)，各功能設定、維運與 API 見 [guides/](guides/)。
 
 ## 專案是什麼
 
@@ -17,7 +17,7 @@ ntfy 可能是內建的，也可能獨立執行並與其他服務共用。以 `d
 - 它使用 5183 埠，由 CueEchoes 儲存庫的 `deploy/` 維護，不屬於本專案。停止或修改會影響其他服務的通知。
 - 不可執行 `scripts/setup-notify.sh`，也不可設定 `COMPOSE_PROFILES=notify`，兩者都會啟動內建的 ntfy。
 - 已停止的 `nextcuex-ntfy-1` 與 `nextcuex_ntfy` 資料卷是切換前的保留資料，刪除須取得使用者明確同意。
-- 通知目的地存在資料庫，還原的副本會照樣送到手機。還原演練須依 README 設定 `NextCueX__NotificationIsolation=true`，只移除環境設定沒有作用，也不可匯入正式的金鑰。
+- 通知目的地存在資料庫，還原的副本會照樣送到手機。還原演練須依 [guides/operations.md](guides/operations.md) 設定 `NextCueX__NotificationIsolation=true`，只移除環境設定沒有作用，也不可匯入正式的金鑰。
 
 操作時的限制：
 
@@ -37,6 +37,7 @@ ntfy 可能是內建的，也可能獨立執行並與其他服務共用。以 `d
 | `tests/NextCueX.Tests` | 單元、整合、MCP 合約與瀏覽器測試 |
 | `deploy`、`scripts` | Compose 設定、管理腳本與部署驗收 |
 | `evals` | AI 對話評測腳本，只有 `*.py` 納入版控 |
+| `guides` | 使用說明：後台、手機提醒、手機頁與遠端連線、維運、API |
 | `brand` | 品牌圖示。`chatgpt/icon*.png` 會嵌入 Host，更新方式見 [brand/README.md](brand/README.md) |
 
 相依方向為 Host → Infrastructure → Core。子目錄只用來分類，命名空間維持 `NextCueX.Core`、`NextCueX.Infrastructure`、`NextCueX.Host` 三個，不隨目錄細分。
@@ -142,7 +143,7 @@ PR 會執行建置與測試，目標為 `main` 時另跑部署驗收。
 
 - 規格在 `openspec/specs/`，決策與理由在 `docs/decisions.md`。改變既有行為前先查閱。兩者只存在本機，其他複本沒有屬正常情況，不可強制加入版控。
 - 封存 OpenSpec 變更前須通過 `openspec validate <名稱> --strict`。
-- 使用者看得到的功能、設定或指令有變更時，同步更新 README。新增設定時一併更新 `deploy/.env.example`。
+- 使用者看得到的功能、設定或指令有變更時，同步更新 README 或 `guides/` 中對應的說明，同一段內容只放一處。新增設定時一併更新 `deploy/.env.example`。
 
 ## 提交與版本
 

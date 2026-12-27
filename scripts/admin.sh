@@ -21,7 +21,7 @@ run=(run --rm)
 if [[ "${1:-}" =~ ^(restore|purge|compact|import-clients|admin-init|admin-password|reset-notifications)$ ]] && [ -n "$(compose ps -q --status running --status restarting app)" ]; then
     if [ "$1" = restore ]; then
         trap 'if [ $? -eq 0 ]; then
-            echo "服務維持停止。核對以上內容後，以 docker compose … up -d --wait 重建容器，步驟見 README「還原」。不要使用 start，它不會套用 deploy/.env 的通知隔離。" >&2
+            echo "服務維持停止。核對以上內容後，以 docker compose … up -d --wait 重建容器，步驟見 guides/operations.md「還原」。不要使用 start，它不會套用 deploy/.env 的通知隔離。" >&2
         else
             echo "還原未完成，服務維持停止。沒有顯示「還原完成」時資料未變更，可排除問題後重試，或以 docker compose … start 恢復原本的服務。" >&2
         fi' EXIT
