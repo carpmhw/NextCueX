@@ -7,7 +7,7 @@ public static class Notifications
 {
     public const string HttpClientName = "ntfy";
 
-    // 註冊提醒與通知。是否啟用由資料庫決定，隨時可能改變，因此不在此判斷。
+    // 讓後台測試和排程投遞共用用戶端設定；通知開關仍由資料庫即時決定。
     public static void AddNotifications(this IServiceCollection services)
     {
         services.AddSingleton(provider => ReadOptions(provider.GetRequiredService<IConfiguration>()));
@@ -16,10 +16,14 @@ public static class Notifications
         services.AddScoped<NotificationState>();
         services.AddScoped<NotificationService>();
         services.AddScoped<ReminderService>();
-        // 不記錄每次請求，標頭含有憑證。
-        services.AddHttpClient(HttpClientName, http => http.Timeout = Timeout.InfiniteTimeSpan)
+        // 入口可能拒絕空白 User-Agent，統一使用服務名稱與建置版本識別請求。
+        services.AddHttpClient(HttpClientName, http =>
+            {
+                http.Timeout = Timeout.InfiniteTimeSpan;
+                http.DefaultRequestHeaders.UserAgent.Add(new("NextCueX", typeof(Notifications).Assembly.GetName().Version!.ToString(3)));
+            })
             .ConfigurePrimaryHttpMessageHandler(NtfyNotifier.CreateHandler)
-            .RemoveAllLoggers();
+            .RemoveAllLoggers(); // 標頭含有憑證，不記錄每次請求。
         services.AddScoped(provider => new NtfyNotifier(provider.GetRequiredService<IHttpClientFactory>().CreateClient(HttpClientName),
             provider.GetRequiredService<TimeProvider>()));
         services.AddScoped<INotificationTester>(provider => provider.GetRequiredService<NtfyNotifier>());

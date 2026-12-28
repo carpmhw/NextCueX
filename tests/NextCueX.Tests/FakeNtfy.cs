@@ -14,6 +14,9 @@ public sealed class FakeNtfy : HttpMessageHandler
     /// <summary>所有請求的「方法 網址|Client ID|Client Secret」，包含連線檢查。</summary>
     public List<string> Requests { get; } = [];
 
+    public List<string> UserAgents { get; } = [];
+    public static string ExpectedUserAgent => $"NextCueX/{typeof(NextCueX.Host.Notifications).Assembly.GetName().Version!.ToString(3)}";
+
     /// <summary>取代預設的回應內容，用來模擬登入頁或其他服務。</summary>
     public string? Body { get; set; }
 
@@ -43,13 +46,14 @@ public sealed class FakeNtfy : HttpMessageHandler
     /// <summary>每則通知的序號，重送時應相同。</summary>
     public string[] Keys => [.. Received.Select(r => (string)r["sequence_id"]!)];
 
-    /// <summary>檢查請求格式與憑證後，依目前設定回應。</summary>
+    /// <summary>從接收端核對實際送出的標頭，涵蓋用戶端預設值與個別請求設定。</summary>
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         if (Down)
             throw new HttpRequestException(HttpRequestError.ConnectionError);
         string? Header(string name) => request.Headers.TryGetValues(name, out var values) ? string.Join(',', values) : null;
         Requests.Add($"{request.Method} {request.RequestUri}|{Header("CF-Access-Client-Id")}|{Header("CF-Access-Client-Secret")}");
+        UserAgents.Add(request.Headers.UserAgent.ToString());
         Assert.Contains($"{request.RequestUri!.GetLeftPart(UriPartial.Authority)}|{request.Headers.Authorization}", Accepted);
         var reply = Account;
         if (request.RequestUri.AbsolutePath != "/v1/account")
