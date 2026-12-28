@@ -88,6 +88,7 @@ public class NotificationApiTests
         for (var i = 0; i < 2; i++)
             Assert.Equal("Succeeded", (string?)(await session.Send(HttpMethod.Post, "/notifications/test-message", Test(1, "same")))["outcome"]);
         Assert.Single(app.Ntfy.Received);
+        Assert.Equal([FakeNtfy.ExpectedUserAgent, FakeNtfy.ExpectedUserAgent], app.Ntfy.UserAgents);
         await session.Send(HttpMethod.Post, "/notifications/test-message", Test(0), HttpStatusCode.Conflict);
         for (var i = 0; i < 2; i++)
             await session.Send(HttpMethod.Post, "/notifications/test-message", Test(1));

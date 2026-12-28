@@ -1,12 +1,10 @@
 # 手機提醒
 
-命令都在儲存庫根目錄執行。
-
-在指定時間將待辦標題送到手機，使用自架的 [ntfy](https://ntfy.sh)。以下為 Android 的設定，iPhone 的即時通知須經 ntfy.sh 中繼，未包含在內。
+用自架 [ntfy](https://ntfy.sh) 將待辦標題送到 Android。本文不含 iPhone 的 ntfy.sh 中繼設定。
 
 ## 1. 準備 ntfy
 
-請先啟用[後台](admin.md)，再依 ntfy 的位置選擇一種，不要同時使用。
+先啟用[後台](admin.md)。已有共用服務或使用 Portainer 時，直接看[獨立 ntfy](#使用獨立的-ntfy)。以下 Compose 命令在儲存庫根目錄執行。
 
 **使用內建的 ntfy**
 
@@ -14,7 +12,7 @@
 scripts/setup-notify.sh      # 啟動 ntfy、建立帳號，並顯示要填入後台的網址、Topic 與 Token
 ```
 
-Token 與手機密碼只顯示一次。遺失時加上 `--rotate` 更換，舊的立即失效，須到後台換上新的 Token。
+Token 與手機密碼只顯示一次。遺失時執行 `scripts/setup-notify.sh --rotate`，兩者立即失效，須同步更新後台 Token 與手機密碼。
 
 之後重建或更新時，要同時指定 `deploy/compose.notify.yaml`，沒有使用後台時省略 `-f deploy/compose.admin.yaml`：
 
@@ -22,14 +20,42 @@ Token 與手機密碼只顯示一次。遺失時加上 `--rotate` 更換，舊�
 docker compose -f deploy/compose.yaml -f deploy/compose.admin.yaml -f deploy/compose.notify.yaml up -d --wait
 ```
 
-漏掉時 ntfy 會繼續執行，但不會套用新的設定，例如 `NEXTCUEX_BIND` 的變更。Docker 會提示有 orphan 容器，不要依提示加上 `--remove-orphans`，它會移除 ntfy 容器（資料仍保留）。
+漏加時 ntfy 仍會執行，但不會套用新設定。即使 Docker 提示 orphan 容器，也不要加 `--remove-orphans`，以免移除 ntfy。
 
-**使用獨立的 ntfy**
-
-在那個 ntfy 準備兩個帳號：手機帳號對主題 `todo` 只能讀取，服務帳號只能發送並建立 Token。ntfy 在同一台主機時，網址也要填區域網路 IP，例如 `http://192.168.1.10:5183`。
+### 使用獨立的 ntfy
 
 > [!WARNING]
 > 不要執行 `scripts/setup-notify.sh`，也不要指定 `deploy/compose.notify.yaml`，兩者都會啟動內建的 ntfy。
+
+以下以 `todo` 為例。先確認 ntfy 預設拒絕存取（`deny-all`），且沒有其他規則開放這個主題。若帳號或主題已有人使用，先核對用途與權限，必要時另取名稱。請勿把 CueEchoes 的管理 Token 填入 NextCueX。
+
+| 一般帳號 | `todo` 權限 | 憑證用在哪裡 |
+|---|---|---|
+| `nextcuex` | 唯寫 | 服務 Token 填入 NextCueX 後台的「通知設定」 |
+| `phone` | 唯讀 | 帳號與密碼填入手機 ntfy App |
+
+以下兩種方式擇一。後台網址須從 NextCueX 容器連得到，例如 `http://192.168.1.10:5183`。同主機的獨立容器也不可填 `127.0.0.1`。
+
+**透過 CueEchoes**
+
+1. 在「帳號」按「建立帳號」，分別建立 `nextcuex` 與 `phone`，使用不同的密碼。
+2. 在各帳號的權限設定輸入主題 `todo`，依上表選擇「唯寫」或「唯讀」，按「儲存權限」。只登錄主題不會授權。
+3. 開啟 `nextcuex` 的 Token 頁，按「建立 Token」，選擇有效期限並確認。明文只顯示一次，請立即安全保存，供步驟 2 使用。
+
+**透過 Portainer Console 或主機命令列**
+
+在 **Containers → ntfy 的容器 → Console** 選 `/bin/sh`，按 **Connect**；或在 ntfy 主機執行 `docker exec -it 容器名稱 /bin/sh`。先用 `ntfy user list` 核對現有帳號與權限。以下以全新帳號為例，逐行執行，依提示設定密碼：
+
+```sh
+ntfy user add nextcuex
+ntfy access nextcuex todo write-only
+ntfy user add phone
+ntfy access phone todo read-only
+ntfy user list
+ntfy token add --label=nextcuex nextcuex
+```
+
+只複製最後一行輸出中 `tk_` 開頭的值，不要截圖或貼到 Stack 環境變數。
 
 ## 2. 在後台設定與測試
 
@@ -67,9 +93,9 @@ docker compose -f deploy/compose.yaml -f deploy/compose.admin.yaml -f deploy/com
 | 通道位置 | 服務位址 |
 |---|---|
 | 同一台主機，直接執行 | `http://127.0.0.1:5183` |
-| 其他主機，或在容器內執行 | `http://<服務主機的區域網路 IP>:5183`，並在 `deploy/.env` 設定 `NEXTCUEX_BIND=0.0.0.0` |
+| 其他主機或容器 | `http://<ntfy 主機的內網 IP>:5183` |
 
-修改 `NEXTCUEX_BIND` 後，以步驟 1 的命令重建才會套用到內建的 ntfy。使用獨立的 ntfy 時，監聽位址由那個 ntfy 設定。
+跨主機或容器時，內建 ntfy 須將 `NEXTCUEX_BIND` 設為主機內網 IP，依步驟 1 重建。此設定也會改變待辦服務的綁定位址；若要保留本機連線，可用 `0.0.0.0`，但兩個埠都會對所有介面開放。獨立 ntfy 請在其部署端設定。
 
 ntfy App 無法通過 Access 的信箱登入，這個網址不要套用信箱政策，由 ntfy 的帳號保護。想多加一層時，為手機另外建立服務憑證與 **Service Auth** 政策，再於 App 的「設定 → 進階 → 自訂標頭」填入 `CF-Access-Client-Id` 與 `CF-Access-Client-Secret`。
 
@@ -87,7 +113,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' 'https://ntfy.example.com/todo/json?po
 
 ## 早報與週報
 
-預設關閉，須先在後台啟用通知，否則首次啟動會被拒絕。在 `deploy/.env` 設定後，執行 `docker compose -f deploy/compose.yaml up -d --wait` 生效：
+預設關閉。先設定並啟用通知，再將以下項目加入 `deploy/.env`，依 [README](../README.md#維運) 保留已啟用的 Compose 檔重建。Portainer 請改用 Stack 環境變數並更新 Stack。
 
 ```text
 NextCueX__Summary__Daily=true      # 每日 08:00，當天的摘要
@@ -99,9 +125,9 @@ NextCueX__Summary__Weekly=true     # 週日 20:00，下週的摘要
 ## 送達與補送
 
 - 送出失敗時以 1 至 15 分鐘的間隔重試。
-- 服務中斷或停用通知後恢復，24 小時內的提醒會補送並註明原定時間，更早的合併成一則漏送通知。
+- 恢復後補送 24 小時內的提醒，延遲超過 5 分鐘才註明原定時間。更早的合併為漏送通知。
 - 完成或取消待辦時，未送出的提醒自動停用，重開待辦不會恢復。
-- 通知預設只含標題，手機離線期間最多保留三天。
+- 一般提醒只送待辦標題。內建 ntfy 保留訊息 72 小時，獨立服務依自身設定。
 
 | 狀態 | 意義 |
 |---|---|
@@ -123,7 +149,7 @@ docker compose -f deploy/compose.yaml -f deploy/compose.notify.yaml rm -sf ntfy
 
 ## 通知金鑰
 
-通知憑證加密後存在資料庫，金鑰放在獨立的 `keys` 資料卷，**不包含在備份中**。第一次儲存通知設定，以及之後更換憑證時，請匯出一份，並與資料庫備份分開保存。舊金鑰仍用來解密，不可刪除目錄中的 `key-*.xml`。後台使用自動產生的憑證時，匯出檔也包含它的私鑰：
+通知憑證加密存入資料庫，`keys` **不含在資料庫備份中**。首次儲存與更換憑證後請匯出，與備份分開保管。勿刪除解密用的 `key-*.xml`。匯出檔也含後台自簽憑證與私鑰。Portainer 請用 [Stack 備份命令](portainer.md#備份)。
 
 ```bash
 (umask 077; docker compose -f deploy/compose.yaml exec -T app tar -C /keys -cf - . > nextcuex-keys.tar)
@@ -131,7 +157,7 @@ docker compose -f deploy/compose.yaml -f deploy/compose.notify.yaml rm -sf ntfy
 
 ### 金鑰遺失時的處理
 
-金鑰遺失或不符時，服務會拒絕啟動。停止服務後匯入備份的金鑰：
+除通知隔離模式外，無法解密憑證時即使已停用通知也會拒絕啟動。停機後匯入原金鑰：
 
 ```bash
 docker compose -f deploy/compose.yaml run --rm -T --entrypoint tar app -C /keys -xf - < nextcuex-keys.tar
@@ -141,5 +167,5 @@ docker compose -f deploy/compose.yaml run --rm -T --entrypoint tar app -C /keys 
 
 ```bash
 scripts/admin.sh reset-notifications
-docker compose -f deploy/compose.yaml up -d --wait      # 使用後台時加上 -f deploy/compose.admin.yaml
+docker compose -f deploy/compose.yaml -f deploy/compose.admin.yaml up -d --wait
 ```

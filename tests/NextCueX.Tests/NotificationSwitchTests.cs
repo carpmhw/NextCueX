@@ -106,6 +106,7 @@ public class NotificationSwitchTests
         await app.Configure(enabled: true);
         await At(app, "2026-12-23T11:59:59+08:00");
         Assert.Equal(["daily-2026-12-23"], app.Ntfy.Keys);
+        Assert.Equal(FakeNtfy.ExpectedUserAgent, Assert.Single(app.Ntfy.UserAgents));
         await app.Configure(enabled: false);
         await At(app, "2026-12-24T08:00:00+08:00");
         await app.Configure(enabled: true);
@@ -127,6 +128,7 @@ public class NotificationSwitchTests
         };
         await At(app, At10);
         Assert.Equal(["POST http://ntfy/||", $"POST {Other}/|id.access|secret-1"], app.Ntfy.Requests);
+        Assert.Equal([FakeNtfy.ExpectedUserAgent, FakeNtfy.ExpectedUserAgent], app.Ntfy.UserAgents);
         Assert.Equal(["todo", "new"], app.Ntfy.Received.Select(r => (string)r["topic"]!));
         Assert.Equal("Sent,Sent", Statuses(app));
         await At(app, "2026-12-22T11:00:00+08:00");

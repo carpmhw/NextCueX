@@ -1,8 +1,6 @@
 # 手機頁與遠端連線
 
-命令都在儲存庫根目錄執行。
-
-兩者各自獨立，可以只啟用其中一項。
+兩項功能可分別啟用。Compose 命令在儲存庫根目錄執行；[Portainer](portainer.md) 請改用 Stack 環境變數並更新 Stack。
 
 ## 手機頁
 
@@ -21,10 +19,10 @@ NextCueX__AllowedHosts=localhost;127.0.0.1;192.168.1.10
 NextCueX__AllowedOrigins=http://192.168.1.10:5180
 ```
 
-重建容器：
+重建容器。以下假設已啟用[後台](admin.md)；使用內建 ntfy 時，在 `up` 前再加 `-f deploy/compose.notify.yaml`：
 
 ```bash
-docker compose -f deploy/compose.yaml up -d --wait
+docker compose -f deploy/compose.yaml -f deploy/compose.admin.yaml up -d --wait
 ```
 
 再由[後台](admin.md)新增手機專用的客戶端，選 Bearer Token 與讀寫權限。不要與其他客戶端共用，才能分辨是誰修改的。
@@ -37,7 +35,7 @@ docker compose -f deploy/compose.yaml up -d --wait
 - 黃底文字表示 AI 或其他客戶端在一天內改過這筆。
 - 有人先改了同一筆時，儲存會列出雙方的差異，不會直接覆蓋。
 
-手機遺失時，在後台停用或刪除該客戶端。停用手機頁則清空 `NextCueX__AllowedOrigins`。
+手機遺失時，在後台停用或刪除該客戶端。停用手機頁則清空 `NextCueX__AllowedOrigins` 並重建容器。
 
 ## 遠端連線
 
@@ -60,29 +58,33 @@ docker compose -f deploy/compose.yaml up -d --wait
 
 ### 2. 以假資料啟動測試環境
 
-複製設定檔為 `deploy/.env.remote-test`，除了 token，另外修改：
+從 `deploy/.env.example` 複製成 `deploy/.env.remote-test`，刪除 `NextCueX__Clients__0__` 開頭的三行。使用全新測試資料卷，設定如下（替換內網 IP、網段、網域與團隊名稱）：
 
 ```text
 COMPOSE_PROJECT_NAME=nextcuex-test-remote
 NEXTCUEX_ENV_FILE=.env.remote-test
 NEXTCUEX_PORT=5181
+NEXTCUEX_ADMIN_PORT=5185
+NEXTCUEX_ADMIN_HOST=192.168.1.10
+NEXTCUEX_ADMIN_BIND=192.168.1.10
+NEXTCUEX_ADMIN_SOURCES=192.168.1.0/24
+NextCueX__AllowedHosts=localhost;127.0.0.1;todo.example.com
+NextCueX__CloudflareTeam=your-team.cloudflareaccess.com
 ```
 
-並填寫檔案末端的遠端連線與後台設定，後台的埠改用 `NEXTCUEX_ADMIN_PORT=5185`。通道與服務在同一台主機時，不需要 `NEXTCUEX_BIND`。
-
-依[管理員帳號](admin.md#管理員帳號)準備密碼檔並啟動，再由後台新增客戶端：驗證方式選 Cloudflare Access，填入步驟 1 的 AUD 與信箱。
+Tunnel 在同一主機直接執行時，保留預設綁定位址。若在其他主機或容器內，另設 `NEXTCUEX_BIND=192.168.1.10`。此埠使用明文 HTTP，僅限可信任內網。
 
 ```bash
-COMPOSE_ENV_FILES=deploy/.env.remote-test scripts/admin.sh import-clients
-COMPOSE_ENV_FILES=deploy/.env.remote-test scripts/admin.sh admin-init admin-password.txt
-docker compose --env-file deploy/.env.remote-test -f deploy/compose.yaml -f deploy/compose.admin.yaml up -d --build --wait
+remote=(docker compose -p nextcuex-test-remote --env-file deploy/.env.remote-test -f deploy/compose.yaml -f deploy/compose.admin.yaml)
+"${remote[@]}" up -d --build --wait
+"${remote[@]}" logs app | grep -E '後台憑證|設定碼'
 ```
 
-設定 `NEXTCUEX_BIND=0.0.0.0` 後，區域網路的裝置也能連到此埠，且連線是未加密的 HTTP，只適合可信任的網路。要以防火牆限制來源時，須設定於 `DOCKER-USER` 鏈，`ufw` 的一般規則對 Docker 發布的埠無效。
+開啟 `https://192.168.1.10:5185/admin`，核對指紋，以設定碼建立管理員。新增 Cloudflare Access 客戶端，填入步驟 1 的 AUD 與信箱。
 
 ### 3. 將 Tunnel 指向服務
 
-在既有 Tunnel 新增公開主機名稱，網域與步驟 1 相同，服務填 `http://<服務主機的區域網路 IP>:5181`。以不需驗證的健康檢查確認登入保護已生效：
+在 Tunnel 加入步驟 1 的網域。服務填 `http://127.0.0.1:5181`；跨主機或容器改填 `http://192.168.1.10:5181`。保留原始 Host，確認匿名請求被 Access 攔截：
 
 ```bash
 curl -sS -o /dev/null -w '%{http_code}\n' https://todo.example.com/health    # 應為 401
@@ -102,10 +104,11 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://todo.example.com/health    # �
 
 ### 5. 改用正式服務
 
-在 `deploy/.env` 填入相同的遠端連線設定並重建容器，由正式環境的後台新增相同的客戶端，將 Tunnel 改指向 `5180` 埠，再刪除測試環境：
+在正式設定加入 `NextCueX__CloudflareTeam`、將公開網域加入 `NextCueX__AllowedHosts`，依通道位置設定 `NEXTCUEX_BIND`。保留正式埠與專案名稱，依[維運](../README.md#維運)重建。從正式後台新增同一客戶端，將 Tunnel 改指向 `5180`，確認可用後在同一個 Bash 終端機刪除測試環境：
 
 ```bash
-docker compose --env-file deploy/.env.remote-test -f deploy/compose.yaml down -v
+"${remote[@]}" down -v
+rm deploy/.env.remote-test
 ```
 
 ### 其他客戶端使用 token（選用，未實測）
