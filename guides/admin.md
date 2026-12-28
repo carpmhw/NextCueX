@@ -1,15 +1,13 @@
 # 後台
 
-命令都在儲存庫根目錄執行。
-
-在內網以瀏覽器管理客戶端與手機通知，並查閱操作紀錄。後台預設關閉，使用獨立的 HTTPS 埠，並檢查網域與來源位址。以 Portainer 部署時，啟用與維運步驟見 [Portainer 部署](portainer.md)。
+後台供內網管理客戶端、手機通知與操作紀錄。一般 Compose 預設關閉，以下命令在儲存庫根目錄執行。[Portainer 部署](portainer.md)已啟用後台。
 
 > [!WARNING]
 > 不要將 Tunnel 或反向代理指向後台的埠。後台不提供外網使用，經轉送的請求會被拒絕。
 
 ## 1. 啟用
 
-在 `deploy/.env` 加入，`192.168.1.10` 改為服務主機的區域網路 IP：
+在 `deploy/.env` 設定主機內網 IP 與允許連線的來源。來源可填 IP 或網段，多筆用分號分隔：
 
 ```text
 NEXTCUEX_ADMIN_HOST=192.168.1.10
@@ -17,9 +15,7 @@ NEXTCUEX_ADMIN_BIND=192.168.1.10
 NEXTCUEX_ADMIN_SOURCES=192.168.1.0/24
 ```
 
-HTTPS 憑證會自動產生，不需準備。要使用自己的憑證時，請先看[憑證](#憑證)。
-
-啟動服務：
+預設自動產生 HTTPS 憑證。若要[自備憑證](#憑證)，請先設定再啟動：
 
 ```bash
 docker compose -f deploy/compose.yaml -f deploy/compose.admin.yaml up -d --wait
@@ -41,7 +37,7 @@ docker compose -f deploy/compose.yaml logs app | grep 後台憑證
 docker compose -f deploy/compose.yaml logs app | grep 設定碼 | tail -1
 ```
 
-設定碼證明你能查看服務日誌，避免內網的其他人搶先建立管理員。它只能使用一次，每次重新啟動都會更換。已經建立過管理員的服務又出現設定頁時，代表使用了錯誤的資料庫，請先停止服務並檢查。
+設定碼限用一次，重啟即更換。已建立管理員卻再看到設定頁時，先停機核對資料庫。
 
 回應 `SOURCE_NOT_ALLOWED` 時查看日誌中的來源位址：
 
@@ -86,13 +82,13 @@ NEXTCUEX_ADMIN_KEY=./certs/admin.key
 
 ## 管理員帳號
 
-管理員名稱固定為 `admin`，沒有預設密碼，密碼至少 8 字元。第一次開啟後台時以設定碼建立，忘記密碼時只能在主機上重設。以下命令會短暫停止服務：
+帳號固定為 `admin`，無預設密碼，密碼須為 8 至 200 字元。忘記密碼只能在主機重設。以下命令會短暫停機；若要首次建立，將 `admin-password` 換成 `admin-init`，兩者擇一：
 
 ```bash
-(umask 077; read -rsp '新密碼：' p; printf '%s' "$p" > admin-password.txt)
-scripts/admin.sh admin-password admin-password.txt     # 忘記密碼時重設，所有登入隨之失效
-scripts/admin.sh admin-init admin-password.txt         # 不使用網頁，改由命令首次建立
-rm admin-password.txt
+file=$(mktemp)
+(read -rsp '新密碼：' p && printf '%s' "$p" > "$file")
+scripts/admin.sh admin-password "$file"    # 重設後所有登入失效
+rm -f "$file"
 ```
 
 ### 全新安裝直接使用後台

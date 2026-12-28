@@ -1,6 +1,6 @@
 # API
 
-除了 `/health`，所有路徑都需要 `Authorization: Bearer <token>`。
+`/health` 免登入。`/api/*` 使用 `Authorization: Bearer <token>` 或已設定的 [Cloudflare Access](mobile-remote.md#遠端連線)。寫入須有讀寫權限。
 
 | 路徑 | 方法 | 用途 |
 |---|---|---|
@@ -26,7 +26,7 @@
 
 ## 呼叫範例
 
-`TOKEN` 的取得方式見[快速開始](../README.md#快速開始)。
+`TOKEN` 見[快速開始](../README.md#快速開始)。請用測試資料，將範例編號與版本換成實際回傳值。
 
 ```bash
 api() { curl -sS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' "$@"; echo; }
@@ -36,7 +36,8 @@ api -X PATCH http://127.0.0.1:5180/api/tasks/1 -d '{"requestId":"demo-2","expect
 api http://127.0.0.1:5180/api/tasks/1/status -d '{"requestId":"demo-3","expectedVersion":2,"status":"Done"}'
 api -G http://127.0.0.1:5180/api/tasks --data-urlencode 'q=憑證'
 api 'http://127.0.0.1:5180/api/summary?range=week'
-# 以下需要先在後台啟用手機通知，taskId 改為未完成的待辦編號
-api http://127.0.0.1:5180/api/reminders -d '{"requestId":"demo-4","taskId":2,"remindAt":"2026-12-25T08:00:00+08:00"}'
+# 新增或改期須啟用通知，請指定未完成的待辦與未來時間
+api http://127.0.0.1:5180/api/reminders -d '{"requestId":"demo-4","taskId":2,"remindAt":"2099-01-01T08:00:00+08:00"}'
+# 停用或隔離通知時仍可取消
 api -X PATCH http://127.0.0.1:5180/api/reminders/1 -d '{"requestId":"demo-5","expectedVersion":1,"cancel":true}'
 ```
