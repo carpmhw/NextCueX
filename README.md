@@ -77,6 +77,8 @@ flowchart LR
    claude mcp add --transport http nextcuex http://127.0.0.1:5180/mcp --header "Authorization: Bearer $TOKEN"
    ```
 
+主機使用 Portainer 時，改依 [Portainer 部署](guides/portainer.md)操作，不需要下載儲存庫。
+
 服務會隨主機自動啟動。`deploy/.env` 的客戶端只在第一次啟動時匯入，之後要新增或調整請啟用[後台](guides/admin.md)。本文的命令都在儲存庫根目錄執行。
 
 > [!CAUTION]
@@ -124,6 +126,7 @@ scripts/admin.sh backup                               # 立即備份，平時每
 | 升級與回退 | [升級](guides/operations.md#升級) |
 | 還原備份或演練 | [還原](guides/operations.md#還原)、[還原演練](guides/operations.md#還原演練) |
 | 保存或復原通知憑證的金鑰 | [通知金鑰](guides/notifications.md#通知金鑰) |
+| 以 Portainer 部署與維運 | [Portainer 部署](guides/portainer.md) |
 | 建立管理員、忘記密碼 | [管理員帳號](guides/admin.md#管理員帳號) |
 | 了解客戶端設定與 `/api/status` 的警告 | [客戶端與 token](guides/operations.md#客戶端與-token)、[狀態警告](guides/operations.md#狀態警告) |
 | 由既有的 `TODO.md` 匯入 | [由 TODO.md 匯入](guides/operations.md#由-todomd-匯入) |
@@ -143,7 +146,7 @@ dotnet build --configuration Release --no-restore
 playwright=tests/NextCueX.Tests/bin/Release/net10.0/.playwright
 $playwright/node/linux-x64/node $playwright/package/cli.js install --with-deps chromium
 dotnet test --configuration Release --no-build
-scripts/deploy-test.sh      # 以假資料驗證容器部署、匯入、後台、還原、升級與回退、清除與手機通知，約 6 分鐘，需要 jq
+scripts/deploy-test.sh      # 以假資料驗證容器部署、匯入、後台、還原、升級與回退、清除、手機通知與 Portainer 設定，約 7 分鐘，需要 jq
 ```
 
 不使用容器啟動：

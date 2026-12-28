@@ -1,0 +1,52 @@
+# 以 Portainer 部署時，將整份內容貼到 Stack 的 Web editor，步驟見 guides/portainer.md。
+# 內容相當於 deploy/compose.yaml 加 compose.admin.yaml，只有映像來源、環境檔與存放位置不同，修改時兩邊須一起調整。
+services:
+  app:
+    image: ${NEXTCUEX_IMAGE:?請設定映像的完整名稱與版本}
+    # 由 Portainer 依畫面上的環境變數產生
+    env_file: stack.env
+    environment:
+      NextCueX__Admin__Host: ${NEXTCUEX_ADMIN_HOST:?請設定瀏覽器開啟後台時使用的網域或 IP}
+      NextCueX__Admin__Port: "5182"
+      NextCueX__Admin__AllowedSources: ${NEXTCUEX_ADMIN_SOURCES:?請設定允許的內網來源}
+    ports:
+      - "${NEXTCUEX_BIND:-127.0.0.1}:${NEXTCUEX_PORT:-5180}:5180"
+      # 只綁定指定的內網位址，不要將 Tunnel 或反向代理指向此埠。
+      - "${NEXTCUEX_ADMIN_BIND:?請設定服務主機的內網 IP}:${NEXTCUEX_ADMIN_PORT:-5182}:5182"
+    volumes:
+      # 資料夾須先建立並由 UID 1654 擁有。路徑填錯時直接失敗，不讓 Docker 建立空資料夾，避免誤以為是全新安裝。
+      - type: bind
+        source: ${NEXTCUEX_STORAGE:?請設定存放資料的主機資料夾}/data
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${NEXTCUEX_STORAGE}/backups
+        target: /backups
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${NEXTCUEX_STORAGE}/keys
+        target: /keys
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-Y", "off", "-q", "-T", "3", "-O", "/dev/null", "http://127.0.0.1:5180/health"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"

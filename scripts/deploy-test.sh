@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 部署驗收：以假資料在獨立的 Compose 專案驗證乾淨部署、持久化、匯入、後台、備份、還原、升級、回退、清除與通知。
+# 部署驗收：以假資料在獨立的 Compose 專案驗證乾淨部署、持久化、匯入、後台、備份、還原、升級、回退、清除、通知與 Portainer 設定。
 # 會刪除 nextcuex-test 與 nextcuex-test-restore 的資料卷，不使用 deploy/.env，也不碰正式專案。
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -24,9 +24,11 @@ OLD_COMMIT=6074d9e243664cbe82728294c98e75186a44df93
 compose() { docker compose --progress quiet -f deploy/compose.yaml "$@"; }
 compose_admin() { compose -f deploy/compose.admin.yaml "$@"; }
 compose_notify() { compose -f deploy/compose.notify.yaml "$@"; }
-csrf=
+# 與 Portainer 相同：設定檔放在獨立目錄，旁邊有由環境變數產生的 stack.env
+compose_portainer() { docker compose --progress quiet --env-file "$work/portainer/stack.env" -f "$work/portainer/compose.yaml" "$@"; }
+csrf= cacert="$work/admin.crt"
 admin() {
-    curl -sS --cacert "$work/admin.crt" -b "$work/jar" -c "$work/jar" -H "Origin: https://127.0.0.1:5195" -H "X-CSRF-Token: $csrf" \
+    curl -sS --cacert "$cacert" -b "$work/jar" -c "$work/jar" -H "Origin: https://127.0.0.1:5195" -H "X-CSRF-Token: $csrf" \
         -H 'Content-Type: application/json' "https://127.0.0.1:5195$1" "${@:2}"
 }
 admin_code() { admin "$1" -o /dev/null -w '%{http_code}' "${@:2}"; }
@@ -57,6 +59,8 @@ cleanup() {
     status=$?
     [ $status = 0 ] || { use $MAIN 5190; compose logs --tail 30 app || true; }
     remove_projects || true
+    # 資料夾由 UID 1654 擁有，須以容器內的 root 刪除
+    [ ! -d "$work/storage" ] || docker run --rm --user 0 -v "$work:/work" --entrypoint rm nextcuex:0.0.1 -rf /work/storage || true
     docker image rm -f nextcuex:0.0.0 nextcuex:0.0.1 nextcuex:0.0.2 >/dev/null 2>&1 || true
     rm -rf "$work" "$offsite"
 }
@@ -73,6 +77,23 @@ same "資料卷隨專案命名且非 external" "${MAIN}_backups,${MAIN}_data,${M
     "$(jq -r '[.volumes[] | if .external then "external" else .name end] | sort | join(",")' "$work/config.json")"
 same "預設不發布後台" 5180,80 "$(jq -r '[.services[].ports[].target] | unique | reverse | join(",")' "$work/config.json")"
 same "後台只綁定指定位址" 127.0.0.1:5195 "$(compose_admin config --format json | jq -r '.services.app.ports[] | select(.target == 5182) | "\(.host_ip):\(.published)"')"
+mkdir "$work/portainer"
+cp deploy/portainer/compose.yaml "$work/portainer/"
+cat > "$work/portainer/stack.env" <<EOF_ENV
+NEXTCUEX_IMAGE=nextcuex:0.0.1
+NEXTCUEX_STORAGE=$work/storage
+NEXTCUEX_ADMIN_HOST=127.0.0.1
+NEXTCUEX_ADMIN_BIND=127.0.0.1
+NEXTCUEX_ADMIN_SOURCES=$NEXTCUEX_ADMIN_SOURCES
+EOF_ENV
+# 兩份設定只允許映像來源、環境檔與存放位置不同
+shared() { jq -S '.services.app | del(.build, .image, .pull_policy, .volumes)
+    | .environment |= with_entries(select((.key | startswith("NextCueX__Admin__")) and .value != ""))'; }
+NEXTCUEX_ADMIN_CERTIFICATE='' NEXTCUEX_ADMIN_KEY='' compose_admin config --format json | shared > "$work/basic.json"
+compose_portainer config --format json | shared > "$work/portainer.json"
+jq -e '.read_only and .healthcheck and .logging and (.environment | length == 3)' "$work/basic.json" > /dev/null || fail "沒有取得要比對的設定，檢查無效"
+diff "$work/basic.json" "$work/portainer.json" || fail "Portainer 與基本部署的設定不一致"
+echo "通過：Portainer 與基本部署的設定一致"
 
 step "乾淨部署"
 compose up -d --build --wait
@@ -397,12 +418,77 @@ same "停用後 ntfy 已移除" "" "$(docker ps -aq --filter "name=$MAIN-ntfy")"
 printf '#!/bin/sh\necho 模擬失敗 >&2\nexit 1\n' > "$work/docker" && chmod +x "$work/docker"
 refuses "通知設定失敗時會說明" "設定未完成" env PATH="$work:$PATH" scripts/setup-notify.sh
 
+step "以 Portainer 設定全新部署並在後台完成首次設定"
+use $RESTORE 5191
+app=$RESTORE-app-1
+stored() { docker run --rm --user 0 -v "$work/storage:/storage" --entrypoint sh nextcuex:0.0.1 -c "$1"; }
+# 與指南相同，借用服務容器掛載的資料夾執行管理命令
+manage() { docker run --rm -i --volumes-from $app nextcuex:0.0.1 "$@"; }
+mkdir "$work/storage"
+refuses "資料夾不存在時部署失敗" "does not exist" compose_portainer up -d --wait
+same "不會自動建立資料夾" "" "$(ls "$work/storage")"
+compose_portainer down
+mkdir "$work"/storage/{data,backups,keys}
+stored 'chown 0:0 /storage/* && chmod 700 /storage/*'
+if compose_portainer up -d --wait 2>/dev/null; then fail "無法寫入資料夾時不應啟動"; fi
+docker logs $app 2>&1 | grep -q '無法在 /keys 讀寫' || fail "無法寫入資料夾的失敗原因不符"
+echo "通過：資料夾無法寫入時部署失敗"
+same "不會自動更改擁有者" "0 0 0" "$(stored 'stat -c %u /storage/* | xargs')"
+save_logs
+compose_portainer down
+stored 'chown 1654:1654 /storage/*'
+compose_portainer up -d --wait
+same "沒有客戶端時拒絕待辦存取" 401 "$(access "$token")"
+rm -f "$work/jar"
+docker exec $app cat /keys/admin.pem | sed '/BEGIN PRIVATE KEY/,$d' > "$work/portainer.crt"
+cacert="$work/portainer.crt"
+setup_code=$(docker logs $app 2>&1 | sed -n 's/.*設定碼 \([A-Z2-9-]\{14\}\).*/\1/p' | tail -1)
+[ -n "$setup_code" ] || fail "日誌沒有設定碼"
+password2=$(openssl rand -hex 12)
+csrf=$(admin /admin/api/session | jq -r .csrfToken)
+same "需要首次設定" true "$(admin /admin/api/session | jq .setupRequired)"
+same "設定碼錯誤時拒絕" 400 "$(admin_code /admin/api/setup -d "{\"code\":\"AAAA-AAAA-AAAA\",\"password\":\"$password2\"}")"
+same "以日誌的設定碼建立管理員" 204 "$(admin_code /admin/api/setup -d "{\"code\":\"$setup_code\",\"password\":\"$password2\"}")"
+csrf=$(admin /admin/api/session | jq -r .csrfToken)
+first_token=$(admin /admin/api/clients -d '{"requestId":"p1","name":"claude-code","auth":"Bearer","access":"ReadWrite"}' | jq -r .token)
+same "建立第一個客戶端後可使用" 200 "$(access "$first_token")"
+fingerprint=$(served)
+save_logs
+compose_portainer up -d --wait --force-recreate
+same "重建後沿用資料與憑證" "200 $fingerprint" "$(access "$first_token") $(served)"
+same "重建後不再需要設定" false "$(admin /admin/api/session | jq .setupRequired)"
+same "重建後不再產生設定碼" 0 "$(docker logs $app 2>&1 | grep -c 設定碼 || true)"
+
+backup=$(docker exec $app dotnet NextCueX.Host.dll backup | sed -n 's/^備份完成：//p')
+curl -sS --fail-with-body -o /dev/null -H "Authorization: Bearer $first_token" -H 'Content-Type: application/json' \
+    http://127.0.0.1:5191/api/tasks -d '{"requestId":"p2","title":"備份後新增"}'
+echo 'NextCueX__NotificationIsolation=true' >> "$work/portainer/stack.env"
+save_logs
+compose_portainer up -d --wait
+isolation() { curl -s -H "Authorization: Bearer $first_token" http://127.0.0.1:5191/api/status | jq -r '.warnings | join(",")'; }
+same "還原前已開啟通知隔離" NOTIFICATION_ISOLATED "$(isolation)"
+docker stop $app > /dev/null
+manage restore "$backup" --replace > "$work/restore"
+grep -q 'claude-code　Bearer Token　讀寫　啟用中' "$work/restore" || fail "還原時沒有列出客戶端"
+password3=$(openssl rand -hex 12)
+printf '%s' "$password3" | manage admin-password - > /dev/null
+docker start $app > /dev/null
+for _ in $(seq 30); do [ "$(access "$first_token")" = 200 ] && break; sleep 1; done
+same "還原後的筆數與隔離狀態" "0 NOTIFICATION_ISOLATED" "$(curl -s -H "Authorization: Bearer $first_token" http://127.0.0.1:5191/api/tasks | jq .total) $(isolation)"
+login() { csrf=$(admin /admin/api/session | jq -r .csrfToken); admin_code /admin/api/login -d "{\"password\":\"$1\"}"; }
+rm -f "$work/jar"
+same "重設後只能以新密碼登入" "400 204" "$(login "$password2") $(login "$password3")"
+same "資料夾內的檔案都由服務擁有" 1654 "$(stored 'find /storage/* -exec stat -c %u {} + | sort -u')"
+save_logs
+compose_portainer down
+use $MAIN 5190
+
 step "日誌不含憑證與待辦內容"
 save_logs
 grep -q 每日備份完成 "$work/logs" || fail "沒有收集到日誌，檢查無效"
 [ -n "$ntfy_token" ] && [ -n "$phone" ] || fail "沒有取得通知憑證，檢查無效"
 [ -n "$generated_key" ] || fail "沒有取得後台私鑰，檢查無效"
-for secret in "$generated_key" "$token" "$reader" "$password" "$ntfy_token" "$legacy_ntfy" "$phone" hunter2 "更新憑證" "NAS 憑證" "NAS 登入"; do
+for secret in "$generated_key" "$token" "$reader" "$password" "$ntfy_token" "$legacy_ntfy" "$phone" "$first_token" "$password2" "$password3" 備份後新增 hunter2 "更新憑證" "NAS 憑證" "NAS 登入"; do
     if grep -qF -- "$secret" "$work/logs"; then fail "日誌出現敏感內容"; fi
 done
 echo "通過：日誌檢查"

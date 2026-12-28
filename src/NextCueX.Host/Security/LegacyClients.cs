@@ -12,13 +12,14 @@ public static class LegacyClients
     public static bool IsConfigured(IConfiguration configuration) => configuration.GetSection(Key).GetChildren().Any();
 
     // 匯入並回傳數量，先前已完成時回傳 null。整份名單驗證通過才會備份、升級與寫入。
-    public static int? Import(StoragePaths paths, TimeProvider clock, IConfiguration configuration)
+    // allowEmpty 只在能由後台建立客戶端時為 true，而且只適用於全新的資料庫。既有資料庫沒有設定代表升級時遺漏，不可默默清空名單。
+    public static int? Import(StoragePaths paths, TimeProvider clock, IConfiguration configuration, bool allowEmpty = false)
     {
         if (ClientImport.IsCompleted(paths))
             return null;
         var clients = Read(configuration, LocalTime.Now(clock).Utc);
-        if (clients.Count == 0)
-            throw new InvalidOperationException($"尚未初始化 Client，且未設定 {Key}，拒絕啟動。升級時請保留原有設定，全新安裝可執行 admin-init。");
+        if (clients.Count == 0 && !(allowEmpty && !File.Exists(paths.Database)))
+            throw new InvalidOperationException($"尚未初始化 Client，且未設定 {Key}，拒絕啟動。升級時請保留原有設定，全新安裝請啟用後台，或在主機執行 admin-init。");
         ClientImport.Complete(paths, clock, clients, AuditAction.ImportClients);
         return clients.Count;
     }

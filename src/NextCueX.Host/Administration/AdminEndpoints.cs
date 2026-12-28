@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using NextCueX.Core;
 using NextCueX.Infrastructure;
@@ -8,10 +9,11 @@ using NextCueX.Infrastructure;
 namespace NextCueX.Host;
 
 public sealed record LoginRequest(string? Password);
+public sealed record SetupRequest(string? Code, string? Password);
 public sealed record PasswordRequest(string? CurrentPassword, string? NewPassword);
 
-/// <summary>目前的登入狀態。CsrfToken 綁定身分，登入或登出後須重新取得。</summary>
-public sealed record SessionView(bool SignedIn, string CsrfToken, bool LoginAvailable);
+/// <summary>目前的登入狀態。CsrfToken 綁定身分，登入或登出後須重新取得。SetupRequired 代表還沒有管理員，須先完成首次設定。</summary>
+public sealed record SessionView(bool SignedIn, string CsrfToken, bool LoginAvailable, bool SetupRequired);
 
 public static class AdminEndpoints
 {
@@ -22,9 +24,10 @@ public static class AdminEndpoints
         var admin = open.MapGroup("").RequireAuthorization(
             new AuthorizationPolicyBuilder(AdminSessions.SchemeName).RequireAuthenticatedUser().Build());
 
-        open.MapGet("/session", (HttpContext context, IAntiforgery antiforgery, ClientOptions options) =>
-            new SessionView(context.User.Identity?.IsAuthenticated == true, antiforgery.GetAndStoreTokens(context).RequestToken!, options.LoginAvailable));
+        open.MapGet("/session", (HttpContext context, IAntiforgery antiforgery, ClientOptions options, AdminSetup setup) =>
+            new SessionView(context.User.Identity?.IsAuthenticated == true, antiforgery.GetAndStoreTokens(context).RequestToken!, options.LoginAvailable, setup.Required));
         open.MapPost("/login", LoginAsync);
+        open.MapPost("/setup", SetupAsync);
         admin.MapPost("/logout", async (HttpContext context, ClientService clients) =>
         {
             await context.SignOutAsync(AdminSessions.SchemeName);
@@ -63,6 +66,32 @@ public static class AdminEndpoints
         if (admin is null)
             throw new TodoException(TodoErrorKind.Validation, "LOGIN_FAILED", "密碼不正確。");
         await AdminSessionSetup.SignInAsync(context, admin); // 沿用驗證當時的安全戳，期間若已改密，這個工作階段隨即無效
+        return Results.NoContent();
+    }
+
+    // 首次建立管理員並直接登入。帳號與紀錄一起提交，無法記錄時就不建立。
+    static async Task<IResult> SetupAsync(SetupRequest body, HttpContext context, AdminSetup setup, AdminAccount account,
+        AdminAttempts attempts, ClientService clients, NextCueXDbContext db)
+    {
+        if (!attempts.TryAcquire(context, AuditAction.Initialize))
+            return TooManyAttempts(context);
+        try
+        {
+            IdentityUser admin = null!;
+            await setup.CompleteAsync(body.Code, async () =>
+            {
+                await using var transaction = await db.Database.BeginTransactionAsync();
+                admin = await account.CreateAsync(body.Password);
+                await clients.RecordAsync(AuditAction.Initialize, AuditEntry.Admin, AuditEntry.Succeeded);
+                await transaction.CommitAsync();
+            });
+            await AdminSessionSetup.SignInAsync(context, admin);
+        }
+        catch (TodoException error)
+        {
+            await clients.RecordAsync(AuditAction.Initialize, AuditEntry.Admin, error.Code);
+            throw;
+        }
         return Results.NoContent();
     }
 

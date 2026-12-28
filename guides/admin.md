@@ -2,7 +2,7 @@
 
 命令都在儲存庫根目錄執行。
 
-在內網以瀏覽器管理客戶端與手機通知，並查閱操作紀錄。後台預設關閉，使用獨立的 HTTPS 埠，並檢查網域與來源位址。
+在內網以瀏覽器管理客戶端與手機通知，並查閱操作紀錄。後台預設關閉，使用獨立的 HTTPS 埠，並檢查網域與來源位址。以 Portainer 部署時，啟用與維運步驟見 [Portainer 部署](portainer.md)。
 
 > [!WARNING]
 > 不要將 Tunnel 或反向代理指向後台的埠。後台不提供外網使用，經轉送的請求會被拒絕。
@@ -19,7 +19,7 @@ NEXTCUEX_ADMIN_SOURCES=192.168.1.0/24
 
 HTTPS 憑證會自動產生，不需準備。要使用自己的憑證時，請先看[憑證](#憑證)。
 
-依[管理員帳號](#管理員帳號)建立管理員，再啟動服務：
+啟動服務：
 
 ```bash
 docker compose -f deploy/compose.yaml -f deploy/compose.admin.yaml up -d --wait
@@ -35,7 +35,15 @@ docker compose -f deploy/compose.yaml -f deploy/compose.admin.yaml up -d --wait
 docker compose -f deploy/compose.yaml logs app | grep 後台憑證
 ```
 
-繼續後應出現登入頁。回應 `SOURCE_NOT_ALLOWED` 時查看日誌中的來源位址：
+還沒有管理員時會顯示設定頁。從日誌取得設定碼，與新密碼一起輸入，建立後會直接登入：
+
+```bash
+docker compose -f deploy/compose.yaml logs app | grep 設定碼 | tail -1
+```
+
+設定碼證明你能查看服務日誌，避免內網的其他人搶先建立管理員。它只能使用一次，每次重新啟動都會更換。已經建立過管理員的服務又出現設定頁時，代表使用了錯誤的資料庫，請先停止服務並檢查。
+
+回應 `SOURCE_NOT_ALLOWED` 時查看日誌中的來源位址：
 
 ```bash
 docker compose -f deploy/compose.yaml logs app | grep 拒絕後台連線
@@ -78,23 +86,21 @@ NEXTCUEX_ADMIN_KEY=./certs/admin.key
 
 ## 管理員帳號
 
-管理員名稱固定為 `admin`，沒有預設密碼，只能在主機上建立。密碼至少 8 字元，命令會短暫停止服務：
+管理員名稱固定為 `admin`，沒有預設密碼，密碼至少 8 字元。第一次開啟後台時以設定碼建立，忘記密碼時只能在主機上重設。以下命令會短暫停止服務：
 
 ```bash
 (umask 077; read -rsp '新密碼：' p; printf '%s' "$p" > admin-password.txt)
-scripts/admin.sh admin-init admin-password.txt         # 首次建立
 scripts/admin.sh admin-password admin-password.txt     # 忘記密碼時重設，所有登入隨之失效
+scripts/admin.sh admin-init admin-password.txt         # 不使用網頁，改由命令首次建立
 rm admin-password.txt
 ```
 
 ### 全新安裝直接使用後台
 
-不想在 `deploy/.env` 設定第一個客戶端時，先刪除 `NextCueX__Clients__0__` 開頭的三行，只留空 token 會拒絕啟動。完成步驟 1 的 `deploy/.env` 設定，並依上方命令準備密碼檔後，在第一次啟動前建立管理員，會同時建立空的客戶端名單：
+不想在 `deploy/.env` 設定第一個客戶端時，先刪除 `NextCueX__Clients__0__` 開頭的三行，只留空 token 會拒絕啟動。完成步驟 1 的 `deploy/.env` 設定後，建置並啟動：
 
 ```bash
-docker compose -f deploy/compose.yaml build
-scripts/admin.sh admin-init admin-password.txt
-docker compose -f deploy/compose.yaml -f deploy/compose.admin.yaml up -d --wait
+docker compose -f deploy/compose.yaml -f deploy/compose.admin.yaml up -d --build --wait
 ```
 
-再登入後台新增第一個客戶端。
+再依步驟 2 建立管理員，並新增第一個客戶端。在這之前，所有待辦存取都會被拒絕。沒有啟用後台，或資料庫已經存在但尚未匯入客戶端時，沒有客戶端設定仍會拒絕啟動。

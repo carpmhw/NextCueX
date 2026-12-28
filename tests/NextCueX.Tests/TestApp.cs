@@ -89,9 +89,27 @@ public sealed class TestApp : IDisposable
     public static TestApp ForAdmin()
     {
         var app = new TestApp(FreePort());
-        app.EnableAdmin();
+        app.EnableAdmin(initialize: true);
         return app;
     }
+
+    /// <summary>啟用後台但沒有管理員。fresh 為 true 時資料庫是全新的，也沒有設定客戶端。</summary>
+    public static TestApp ForSetup(bool fresh = false)
+    {
+        var app = new TestApp(FreePort());
+        app.EnableAdmin(initialize: false);
+        if (fresh)
+        {
+            app.Release();
+            foreach (var file in Directory.GetFiles(app._directory, "nextcuex.db*"))
+                File.Delete(file);
+            app.RestartWithoutClients();
+        }
+        return app;
+    }
+
+    /// <summary>最近一次啟動時，日誌列出的設定碼。沒有時為 null。</summary>
+    public string? SetupCode => System.Text.RegularExpressions.Regex.Matches(Logs.Text, "設定碼 ([A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4})").LastOrDefault()?.Groups[1].Value;
 
     static int _lastPort = 20000 + Environment.ProcessId % 10000;
 
@@ -123,8 +141,8 @@ public sealed class TestApp : IDisposable
     /// <summary>後台入口的完整設定，供個別案例改成錯誤的內容。</summary>
     public (string Key, string Value)[] AdminSettings { get; private set; } = [];
 
-    /// <summary>簽發憑證、重新啟動並建立管理員。</summary>
-    void EnableAdmin()
+    /// <summary>簽發憑證並重新啟動，initialize 為 true 時先建立管理員。</summary>
+    void EnableAdmin(bool initialize)
     {
         _adminPort = FreePort();
         var (certificate, key) = (Path.Combine(_directory, "admin.crt"), Path.Combine(_directory, "admin.pem"));
@@ -138,8 +156,11 @@ public sealed class TestApp : IDisposable
             ("NextCueX:Admin:CertificateFile", certificate), ("NextCueX:Admin:KeyFile", key)];
         Settings = [.. Settings, .. AdminSettings];
         Release();
-        var (code, output) = Admin(["admin-init", "-"], AdminPassword);
-        Assert.True(code == 0, output);
+        if (initialize)
+        {
+            var (code, output) = Admin(["admin-init", "-"], AdminPassword);
+            Assert.True(code == 0, output);
+        }
         Restart(ChatGpt, Claude, Viewer, Phone);
     }
 

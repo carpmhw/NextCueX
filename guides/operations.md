@@ -1,6 +1,6 @@
 # 維運
 
-命令都在儲存庫根目錄執行。
+命令都在儲存庫根目錄執行。以 Portainer 部署時沒有儲存庫，請改用 [Portainer 部署](portainer.md#維運)的命令。
 
 停止、啟動與重建容器的命令見 [README](../README.md#維運)。使用後台時，`docker compose … up` 都要加上 `-f deploy/compose.admin.yaml`；使用內建的 ntfy 時，再加上 `-f deploy/compose.notify.yaml`。
 

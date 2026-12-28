@@ -16,7 +16,7 @@ public sealed class AdminPageTests(Chromium chromium) : IClassFixture<Chromium>,
     public void Dispose() => _app.Dispose();
 
     /// <summary>開啟後台，時鐘與服務一致。</summary>
-    async Task<IPage> Open(int width = 1280, string? script = null, string path = "/admin/")
+    async Task<IPage> Open(int width = 1280, string? script = null, string path = "/admin/", TestApp? app = null)
     {
         var context = await chromium.Browser.NewContextAsync(new()
         {
@@ -30,7 +30,7 @@ public sealed class AdminPageTests(Chromium chromium) : IClassFixture<Chromium>,
         page.PageError += (_, error) => _errors.Add(error);
         page.Console += (_, message) => { if (message.Type == "error" && !message.Text.StartsWith("Failed to load resource")) _errors.Add(message.Text); };
         await page.Clock.SetFixedTimeAsync(_app.Clock.Now.UtcDateTime);
-        await page.GotoAsync(_app.AdminUrl + path);
+        await page.GotoAsync((app ?? _app).AdminUrl + path);
         return page;
     }
 
@@ -99,6 +99,56 @@ public sealed class AdminPageTests(Chromium chromium) : IClassFixture<Chromium>,
         await page.ReloadAsync();
         await Expect(page.GetByLabel("密碼", new() { Exact = true })).ToBeVisibleAsync();
         Assert.Empty(_errors);
+    }
+
+    [Theory]
+    [InlineData(320)]
+    [InlineData(1280)]
+    public async Task 沒有管理員時以設定碼建立_完成後進入清單(int width)
+    {
+        using var app = TestApp.ForSetup(fresh: true);
+        var page = await Open(width, app: app);
+        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "建立管理員" })).ToBeVisibleAsync();
+        await Expect(page.GetByRole(AriaRole.Navigation)).ToBeHiddenAsync();
+        await FitsWidth(page);
+        var (code, next, repeat) = (page.GetByLabel("設定碼"), page.GetByLabel("密碼（至少 8 字元）"), page.GetByLabel("再次輸入密碼"));
+        await Expect(page.GetByLabel("帳號")).ToHaveValueAsync("admin");
+        await Expect(next).ToHaveAttributeAsync("autocomplete", "new-password");
+
+        // 只用鍵盤操作
+        await code.PressSequentiallyAsync("AAAA-AAAA-AAAA");
+        await next.PressSequentiallyAsync(TestApp.AdminPassword);
+        await repeat.PressSequentiallyAsync("different");
+        await repeat.PressAsync("Enter");
+        await Expect(page.GetByText("兩次輸入的密碼不同")).ToBeVisibleAsync();
+        await repeat.FillAsync(TestApp.AdminPassword);
+        await repeat.PressAsync("Enter");
+        await Expect(page.GetByRole(AriaRole.Alert)).ToContainTextAsync("設定碼不正確");
+        await Expect(code).ToBeFocusedAsync();
+        await code.FillAsync(app.SetupCode!);
+        await code.PressAsync("Enter");
+        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Client 管理" })).ToBeVisibleAsync();
+        await FitsWidth(page);
+
+        await Button(page, "登出").ClickAsync();
+        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "管理員登入" })).ToBeVisibleAsync();
+        await SubmitLogin(page);
+        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Client 管理" })).ToBeVisibleAsync();
+        Assert.Empty(_errors);
+    }
+
+    [Fact]
+    public async Task 設定途中服務重新啟動時提示使用新的設定碼()
+    {
+        using var app = TestApp.ForSetup();
+        var page = await Open(app: app);
+        await page.GetByLabel("設定碼").FillAsync(app.SetupCode!);
+        await page.GetByLabel("密碼（至少 8 字元）").FillAsync(TestApp.AdminPassword);
+        await page.GetByLabel("再次輸入密碼").FillAsync(TestApp.AdminPassword);
+        app.Restart();
+        await Button(page, "建立並登入").ClickAsync();
+        await Expect(Status(page)).ToContainTextAsync("新的設定碼");
+        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "建立管理員" })).ToBeVisibleAsync();
     }
 
     /// <summary>目前實際呈現的背景是否為深色。</summary>
