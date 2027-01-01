@@ -106,14 +106,14 @@ app.UseLastAccess(); // 須在授權之後，被拒絕的請求才不會更新�
 app.MapGet("/health", () => "OK").DisableRateLimiting();
 app.MapTasks();
 app.MapReminders();
-app.MapGet("/api/status", async (BackupStore backups, NextCueXDbContext db, NotificationState notifications, CancellationToken ct) =>
+app.MapGet("/api/status", async (BackupStore backups, NextCueXDbContext db, NotificationState notifications, TimeProvider clock, CancellationToken ct) =>
 {
     var (backup, copied) = backups.LastSuccess();
     var warnings = backups.Warnings();
     if (isolated)
         warnings = [.. warnings, "NOTIFICATION_ISOLATED"];
     return new ServiceStatus(typeof(Program).Assembly.GetName().Version!.ToString(3), backup, copied,
-        await notifications.IsEnabledAsync(ct) && await NotificationDispatcher.IsFailingAsync(db, ct) ? [.. warnings, "NOTIFICATION_FAILING"] : warnings);
+        await notifications.IsEnabledAsync(ct) && (await DeliveryDiagnostics.ListFailingAsync(db, LocalTime.Now(clock).Utc, ct)).Count > 0 ? [.. warnings, "NOTIFICATION_FAILING"] : warnings);
 }).RequireAuthorization();
 app.MapMcp("/mcp").RequireAuthorization();
 if (portal is not null)

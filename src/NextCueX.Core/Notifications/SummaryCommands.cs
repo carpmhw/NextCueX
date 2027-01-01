@@ -16,8 +16,11 @@ public sealed record SummarySettingsView(int Version, SummaryPlan Daily, Summary
 
 public sealed record SummaryPreviewGroup(string Label, int Count);
 
-/// <summary>以目前待辦計算的內容概況，只有筆數，不含標題。Skipped 為依已儲存的偏好，現在送出時是否會略過。</summary>
-public sealed record SummaryPreview(DeliveryKind Kind, DateOnly From, DateOnly To, IReadOnlyList<SummaryPreviewGroup> Groups, int Total, bool Skipped);
+/// <summary>
+/// 以目前待辦計算的內容概況，只有筆數，不含標題。Date 為模擬所用的服務日期，SkipEmpty 為已儲存的空報偏好。
+/// 只代表內容，不代表會送出。
+/// </summary>
+public sealed record SummaryPreview(DeliveryKind Kind, DateOnly Date, DateOnly From, DateOnly To, IReadOnlyList<SummaryPreviewGroup> Groups, int Total, bool SkipEmpty);
 
 /// <summary>
 /// 一種摘要下一個尚未排定的時段。Due 代表已到時段，即將由排程處理。

@@ -323,4 +323,127 @@ public class SummaryScheduleTests
         Assert.Equal(["daily-2026-12-25", "daily-2026-12-26"], app.Ntfy.Keys);
         Assert.Equal("12-27 00:30", await Next(app, DeliveryKind.Daily));
     }
+
+    /// <summary>投遞的「狀態 嘗試次數 下次時間」，直接讀取資料庫，沒有下次時間為 -。</summary>
+    static string Retry(TestApp app) => app.Sql<string>("SELECT Status || ' ' || Attempts || ' ' || ifnull(NextAttemptAtUtc, '-') FROM Deliveries");
+
+    /// <summary>只開啟一種報別，排在週二 23:00，截止為週三 03:00（UTC 12/22 19:00）。</summary>
+    static Task Late(TestApp app, DeliveryKind kind) => kind switch
+    {
+        DeliveryKind.Daily => app.Schedule(daily: Plan("23:00")),
+        DeliveryKind.Weekly => app.Schedule(weekly: Weekly(DayOfWeek.Tuesday, "23:00")),
+        _ => app.Schedule(evening: Plan("23:00")),
+    };
+
+    [Theory]
+    [InlineData(DeliveryKind.Daily)]
+    [InlineData(DeliveryKind.Weekly)]
+    [InlineData(DeliveryKind.Evening)]
+    public async Task 退避跨過截止時_結算後即沒有下次時間_之後不再送出(DeliveryKind kind)
+    {
+        using var app = TestApp.WithReminders();
+        await Late(app, kind);
+        app.Ntfy.LoseResponse = true;
+        await At(app, "2026-12-23T01:00:00");
+        Assert.Equal("Unknown 1 2026-12-22T17:01:00Z", Retry(app));
+        await At(app, "2026-12-23T02:59:59");
+        Assert.Equal("Unknown 2 -", Retry(app));
+        app.Clock.Now = DateTimeOffset.Parse("2026-12-23T03:00:00+08:00");
+        Assert.Null((await app.Get("/api/deliveries"))[0]!["nextAttemptAtUtc"]);
+        await At(app, "2026-12-23T03:00:00");
+        await At(app, "2026-12-23T03:01:59");
+        var key = $"{kind.ToString().ToLowerInvariant()}-2026-12-22";
+        Assert.Equal([key, key], app.Ntfy.Keys);
+        Assert.Equal("Unknown 2 -", Retry(app));
+        Assert.Equal(2, app.Sql<int>("SELECT COUNT(*) FROM DeliveryAttempts WHERE Outcome='Unknown' AND SettledAtUtc IS NOT NULL"));
+    }
+
+    [Theory]
+    [InlineData("2026-12-23T02:58:59", "Pending 1 2026-12-22T18:59:59Z")]
+    [InlineData("2026-12-23T02:59:00", "Stopped 1 -")] // 下次恰好落在截止時刻
+    public async Task 退避恰好到達截止時不排重試_差一秒仍保留(string time, string expected)
+    {
+        using var app = TestApp.WithReminders();
+        await Late(app, DeliveryKind.Evening);
+        app.Ntfy.Down = true;
+        await At(app, time);
+        Assert.Equal(expected, Retry(app));
+        app.Ntfy.Down = false;
+        await At(app, "2026-12-23T02:59:59");
+        Assert.Equal(expected.StartsWith("Pending") ? 1 : 0, app.Ntfy.Received.Count);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK, "Sent 1 -", "Sent")]
+    [InlineData(HttpStatusCode.InternalServerError, "Stopped 1 -", "NotSent")]
+    [InlineData(HttpStatusCode.GatewayTimeout, "Unknown 1 -", "Unknown")]
+    public async Task 截止前送出而截止後才有結果_照實記錄且不再重試(HttpStatusCode status, string expected, string outcome)
+    {
+        using var app = TestApp.WithReminders();
+        await Late(app, DeliveryKind.Evening);
+        app.Ntfy.Status = status;
+        app.Ntfy.During = () =>
+        {
+            app.Clock.Now = DateTimeOffset.Parse("2026-12-23T03:00:05+08:00");
+            return Task.CompletedTask;
+        };
+        await At(app, "2026-12-23T02:58:00");
+        Assert.Equal(expected, Retry(app));
+        Assert.Equal($"{outcome} 2026-12-22T19:00:05Z", app.Sql<string>("SELECT Outcome || ' ' || SettledAtUtc FROM DeliveryAttempts"));
+        (app.Ntfy.During, app.Ntfy.Status) = (null, HttpStatusCode.OK);
+        await At(app, "2026-12-23T03:01:00");
+        Assert.Equal(["evening-2026-12-22"], app.Ntfy.Keys);
+        Assert.Equal(expected, Retry(app));
+    }
+
+    [Theory]
+    [InlineData("Pending", "2026-12-22T19:01:59Z", "2026-12-23T02:59:59", "Stopped 1 -")] // 尚未截止，但下次時間已越界
+    [InlineData("Unknown", "2026-12-22T19:01:59Z", "2026-12-23T03:00:30", "Unknown 1 -")]
+    [InlineData("Pending", "2026-12-22T18:59:30Z", "2026-12-23T03:00:30", "Stopped 1 -")]
+    public async Task 舊版留下的越界重試_查閱不寫入_停用與隔離不消耗_啟用後首輪停止(string status, string next, string now, string expected)
+    {
+        using var app = TestApp.WithReminders();
+        await Late(app, DeliveryKind.Evening);
+        app.Ntfy.Down = true;
+        await At(app, "2026-12-23T02:50:00");
+        app.Ntfy.Down = false;
+        app.Execute($"UPDATE Deliveries SET Status='{status}', NextAttemptAtUtc='{next}'");
+        var before = $"{status} 1 {next}";
+        app.Restart();
+        app.Clock.Now = DateTimeOffset.Parse(now + "+08:00");
+        Assert.Null((await app.Get("/api/deliveries"))[0]!["nextAttemptAtUtc"]);
+        Assert.Equal(before, Retry(app));
+
+        await app.Configure(enabled: false);
+        await app.Dispatch();
+        Assert.Equal(before, Retry(app));
+        await app.Configure(enabled: true);
+        var settings = app.Settings;
+        app.Settings = [.. settings, ("NextCueX:NotificationIsolation", "true")];
+        app.Restart();
+        await app.Dispatch();
+        Assert.Equal(before, Retry(app));
+        app.Settings = settings;
+        app.Restart();
+        await app.Dispatch();
+        Assert.Equal(expected, Retry(app));
+        Assert.Empty(app.Ntfy.Received);
+        Assert.Equal(1, app.Sql<int>("SELECT COUNT(*) FROM DeliveryAttempts"));
+    }
+
+    [Fact]
+    public async Task 一般提醒與漏送通知不受四小時限制()
+    {
+        using var app = TestApp.WithReminders();
+        var id = await app.Add("備份");
+        foreach (var (request, at) in new[] { ("r1", "2026-12-23T08:00:00+08:00"), ("r2", "2026-12-22T10:00:00+08:00") })
+            await app.Send(HttpMethod.Post, "/api/reminders", new { requestId = request, taskId = id, remindAt = at }, HttpStatusCode.Created);
+        app.Ntfy.Down = true;
+        await At(app, "2026-12-23T11:00:00"); // 一筆補送、一筆合併為漏送
+        await At(app, "2026-12-23T15:30:00");
+        Assert.Equal(2, app.Sql<int>("SELECT COUNT(*) FROM Deliveries WHERE Status='Pending' AND Attempts=2 AND NextAttemptAtUtc='2026-12-23T07:32:00Z'"));
+        app.Ntfy.Down = false;
+        await At(app, "2026-12-23T15:32:00");
+        Assert.Equal(["missed-reminder-2-v1", "reminder-1-v1"], app.Ntfy.Keys.Order());
+    }
 }

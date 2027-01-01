@@ -72,7 +72,7 @@ public class DeliveryDiagnosticsTests
         Assert.Equal((1, 1, "Reminder:Unknown=1"), ((int)stats["failing"]!, (int)stats["pendingReminders"]!, Counts(stats))); // 結果未知但仍會重試，也算待送
         Assert.Equal("""[{"firstAtUtc":"2026-12-22T02:00:00Z","lastAtUtc":"2026-12-22T02:03:00Z","notSent":2,"unknown":1,"startKnown":true}]""", stats["outages"]!.ToJsonString());
         Assert.Equal(("2026-12-22T02:03:00Z", "2026-12-22T02:01:00Z", null), (Text(stats, "lastFailedAtUtc"), Text(stats, "lastUnknownAtUtc"), Text(stats, "lastAcceptedAtUtc")));
-        Assert.Equal("""{"id":1,"kind":"Reminder","scheduledAtUtc":"2026-12-22T02:00:00Z","status":"Unknown","attempts":3,"retries":2,"lastAttemptAtUtc":"2026-12-22T02:03:00Z","nextAttemptAtUtc":"2026-12-22T02:07:00Z","lastFailure":"Rejected","failing":true,"historyComplete":true}""",
+        Assert.Equal("""{"id":1,"kind":"Reminder","scheduledAtUtc":"2026-12-22T02:00:00Z","status":"Unknown","attempts":3,"retries":2,"unsettled":0,"lastAttemptAtUtc":"2026-12-22T02:03:00Z","nextAttemptAtUtc":"2026-12-22T02:07:00Z","lastFailure":"Rejected","failing":true,"historyComplete":true}""",
             (await Read(admin, "/deliveries"))["items"]!.AsArray().Single()!.ToJsonString());
 
         app.Ntfy.Status = HttpStatusCode.OK;
@@ -301,5 +301,117 @@ public class DeliveryDiagnosticsTests
         Assert.Equal(1, (int)(await Read(admin, "/deliveries/stats"))["pendingReminders"]!);
         app.Execute("UPDATE Reminders SET Version=2");
         Assert.Equal(0, (int)(await Read(admin, "/deliveries/stats"))["pendingReminders"]!);
+    }
+
+    /// <summary>統計、明細與狀態端點的告警，三者須一致。</summary>
+    static async Task<(int Stats, bool Item, bool Status)> Failing(TestApp app, AdminSession admin) =>
+        ((int)(await Read(admin, "/deliveries/stats?all=true"))["failing"]!,
+            (await Read(admin, "/deliveries?all=true"))["items"]!.AsArray().Any(i => (bool)i!["failing"]!),
+            (await app.Get("/api/status"))["warnings"]!.ToJsonString().Contains("NOTIFICATION_FAILING"));
+
+    static readonly (int, bool, bool) Quiet = (0, false, false);
+    static readonly (int, bool, bool) Alarm = (1, true, true);
+
+    [Fact]
+    public async Task 第三次尚未返回時不告警_之後成功也不告警()
+    {
+        var (app, admin) = await Start();
+        using var _ = app;
+        await Remind(app, await app.Add("備份"), "2026-12-22T10:00:00+08:00");
+        app.Ntfy.Down = true;
+        await At(app, "2026-12-22T10:00:00+08:00");
+        await At(app, "2026-12-22T10:01:00+08:00");
+        app.Ntfy.Down = false;
+        ((int, bool, bool) Failing, string Item) seen = default;
+        app.Ntfy.During = async () =>
+        {
+            var failing = await Failing(app, admin);
+            var item = (await Read(admin, "/deliveries"))["items"]![0]!;
+            seen = (failing, $"{item["attempts"]} {item["unsettled"]} {item["status"]}");
+        };
+        await At(app, "2026-12-22T10:03:00+08:00");
+        Assert.Equal((Quiet, "3 1 Unknown"), seen);
+        Assert.Equal(Quiet, await Failing(app, admin));
+        Assert.Equal((3, 0), ((int)(await Read(admin, "/deliveries"))["items"]![0]!["attempts"]!, (int)(await Read(admin, "/deliveries"))["items"]![0]!["unsettled"]!));
+    }
+
+    [Fact]
+    public async Task 第三次結果未知後告警_第四次進行中仍告警_成功後解除且歷程完整()
+    {
+        var (app, admin) = await Start();
+        using var _ = app;
+        await Remind(app, await app.Add("備份"), "2026-12-22T10:00:00+08:00");
+        app.Ntfy.Down = true;
+        await At(app, "2026-12-22T10:00:00+08:00");
+        await At(app, "2026-12-22T10:01:00+08:00");
+        (app.Ntfy.Down, app.Ntfy.LoseResponse) = (false, true);
+        await At(app, "2026-12-22T10:03:00+08:00");
+        Assert.Equal(Alarm, await Failing(app, admin));
+        app.Ntfy.LoseResponse = false;
+        (int, bool, bool) seen = default;
+        app.Ntfy.During = async () => seen = await Failing(app, admin);
+        await At(app, "2026-12-22T10:07:00+08:00");
+        Assert.Equal(Alarm, seen);
+        Assert.Equal(Quiet, await Failing(app, admin));
+        Assert.Equal(["NotSent", "NotSent", "Unknown", "Sent"], (await Read(admin, "/deliveries/1/attempts"))["items"]!.AsArray().Select(a => (string)a!["outcome"]!));
+    }
+
+    [Fact]
+    public async Task 摘要過了補送時間後不再告警_也不顯示下次時間_查閱不寫入()
+    {
+        var (app, admin) = await Start();
+        using var _ = app;
+        await app.Schedule(evening: new() { Enabled = true, Days = Enum.GetValues<DayOfWeek>(), Time = new(23, 0), SkipEmpty = false });
+        app.Ntfy.Down = true;
+        foreach (var time in new[] { "02:50", "02:51", "02:53" })
+            await At(app, $"2026-12-23T{time}:00+08:00");
+        Assert.Equal(Alarm, await Failing(app, admin));
+        app.Clock.Now = DateTimeOffset.Parse("2026-12-23T03:00:00+08:00");
+        const string row = "SELECT Status || Attempts || NextAttemptAtUtc FROM Deliveries";
+        var before = app.Sql<string>(row);
+        Assert.Equal(Quiet, await Failing(app, admin));
+        Assert.Null((await Read(admin, "/deliveries"))["items"]![0]!["nextAttemptAtUtc"]);
+        Assert.Equal(before, app.Sql<string>(row));
+        await app.Dispatch();
+        Assert.Equal("Stopped 3", app.Sql<string>("SELECT Status || ' ' || Attempts FROM Deliveries WHERE NextAttemptAtUtc IS NULL"));
+        Assert.Equal(Quiet, await Failing(app, admin));
+    }
+
+    [Fact]
+    public async Task 歷程不足以證明三次未成功時不告警_補足三次後才告警()
+    {
+        var (app, admin) = await Start();
+        using var _ = app;
+        await Remind(app, await app.Add("備份"), "2026-12-22T10:00:00+08:00");
+        app.Ntfy.Down = true;
+        await At(app, "2026-12-22T10:00:00+08:00");
+        app.Execute("UPDATE Deliveries SET Attempts=3"); // 前兩次早於開始記錄歷程的版本
+        app.Execute("UPDATE DeliveryAttempts SET Number=3");
+        Assert.Equal(Quiet, await Failing(app, admin));
+        Assert.False((bool)(await Read(admin, "/deliveries"))["items"]![0]!["historyComplete"]!);
+        await At(app, "2026-12-22T10:10:00+08:00");
+        Assert.Equal(Quiet, await Failing(app, admin));
+        await At(app, "2026-12-22T10:30:00+08:00");
+        Assert.Equal(Alarm, await Failing(app, admin));
+        await app.Configure(enabled: false); // 診斷保留現況，狀態端點不告警
+        Assert.Equal((1, true, false), await Failing(app, admin));
+    }
+
+    [Fact]
+    public async Task 送出途中中斷的嘗試不計入告警次數()
+    {
+        var (app, admin) = await Start();
+        using var _ = app;
+        await Remind(app, await app.Add("備份"), "2026-12-22T10:00:00+08:00");
+        app.Ntfy.During = () => throw new InvalidOperationException("模擬程式終止");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => At(app, "2026-12-22T10:00:00+08:00"));
+        (app.Ntfy.During, app.Ntfy.Down) = (null, true);
+        await At(app, "2026-12-22T10:01:00+08:00");
+        await At(app, "2026-12-22T10:03:00+08:00");
+        Assert.Equal(Quiet, await Failing(app, admin));
+        var item = (await Read(admin, "/deliveries"))["items"]![0]!;
+        Assert.Equal((3, 1), ((int)item["attempts"]!, (int)item["unsettled"]!));
+        await At(app, "2026-12-22T10:07:00+08:00");
+        Assert.Equal(Alarm, await Failing(app, admin));
     }
 }

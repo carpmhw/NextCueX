@@ -187,15 +187,15 @@ public class SummarySettingsTests
     {
         var (app, admin) = await Start();
         using var _ = app;
-        Assert.Equal("""{"kind":"Daily","from":"2026-12-22","to":"2026-12-22","groups":[],"total":0,"skipped":false}""", (await admin.Get("/summaries/Daily/preview")).ToJsonString(TodoJson.Options));
+        Assert.Equal("""{"kind":"Daily","date":"2026-12-22","from":"2026-12-22","to":"2026-12-22","groups":[],"total":0,"skipEmpty":false}""", (await admin.Get("/summaries/Daily/preview")).ToJsonString(TodoJson.Options));
         await admin.Send(HttpMethod.Patch, "/summaries", Save(0, Plan()));
-        Assert.True((bool)(await admin.Get("/summaries/Daily/preview"))["skipped"]!);
+        Assert.True((bool)(await admin.Get("/summaries/Daily/preview"))["skipEmpty"]!);
         await app.Add("機密標題", new { dueDate = "2026-12-22" });
         await app.Add("機密下週", new { dueDate = "2026-12-30" });
         await app.SetStatus(await app.Add("機密完成"), 1, "Done");
-        Assert.Equal("""{"kind":"Daily","from":"2026-12-22","to":"2026-12-22","groups":[{"label":"期間內到期","count":1}],"total":1,"skipped":false}""", (await admin.Get("/summaries/Daily/preview")).ToJsonString(TodoJson.Options));
-        Assert.Equal("""{"kind":"Weekly","from":"2026-12-28","to":"2027-01-03","groups":[{"label":"逾期","count":1},{"label":"期間內到期","count":1}],"total":2,"skipped":false}""", (await admin.Get("/summaries/Weekly/preview")).ToJsonString(TodoJson.Options));
-        Assert.Equal("""{"kind":"Evening","from":"2026-12-22","to":"2026-12-22","groups":[{"label":"當日完成","count":1},{"label":"當日到期未完成","count":1}],"total":2,"skipped":false}""", (await admin.Get("/summaries/Evening/preview")).ToJsonString(TodoJson.Options));
+        Assert.Equal("""{"kind":"Daily","date":"2026-12-22","from":"2026-12-22","to":"2026-12-22","groups":[{"label":"期間內到期","count":1}],"total":1,"skipEmpty":true}""", (await admin.Get("/summaries/Daily/preview")).ToJsonString(TodoJson.Options));
+        Assert.Equal("""{"kind":"Weekly","date":"2026-12-22","from":"2026-12-28","to":"2027-01-03","groups":[{"label":"逾期","count":1},{"label":"期間內到期","count":1}],"total":2,"skipEmpty":false}""", (await admin.Get("/summaries/Weekly/preview")).ToJsonString(TodoJson.Options));
+        Assert.Equal("""{"kind":"Evening","date":"2026-12-22","from":"2026-12-22","to":"2026-12-22","groups":[{"label":"當日完成","count":1},{"label":"當日到期未完成","count":1}],"total":2,"skipEmpty":false}""", (await admin.Get("/summaries/Evening/preview")).ToJsonString(TodoJson.Options));
         foreach (var kind in new[] { "Reminder", "Missed", "daily", "9" })
             await admin.Get($"/summaries/{kind}/preview", HttpStatusCode.BadRequest);
         Assert.Empty(app.Ntfy.Requests);

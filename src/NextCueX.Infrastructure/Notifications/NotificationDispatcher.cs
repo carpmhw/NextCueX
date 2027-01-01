@@ -30,10 +30,6 @@ public sealed class NotificationDispatcher(
         }
     }
 
-    // 是否有通知連續三次未成功且仍在重試。通知本身送不出去，只能由服務狀態告知。
-    public static Task<bool> IsFailingAsync(NextCueXDbContext db, CancellationToken ct) =>
-        db.Deliveries.AnyAsync(d => d.NextAttemptAtUtc != null && d.Attempts >= Delivery.FailingAttempts, ct);
-
     // 將到期的提醒與摘要轉成投遞紀錄。投遞鍵唯一，因此每次排程最多一筆。通知停用時回傳 false。
     async Task<bool> PlanAsync(CancellationToken ct)
     {
@@ -69,6 +65,11 @@ public sealed class NotificationDispatcher(
             foreach (var reminder in missed)
                 reminder.Miss(notice.Id);
         }
+
+        // 過了補送期限，或下次時間落在期限之外的摘要不會再送，包含舊版留下的。不等到重試時間才處理，紀錄才不會一直停在等待重試
+        var retrying = await db.Deliveries.Where(d => d.NextAttemptAtUtc != null && SummarySettings.Kinds.Contains(d.Kind)).ToListAsync(ct);
+        foreach (var delivery in retrying.Where(d => d.RetryAt(now) is null))
+            delivery.Stop();
 
         var settings = await summaries.GetAsync(ct);
         foreach (var kind in SummarySettings.Kinds)
@@ -128,13 +129,14 @@ public sealed class NotificationDispatcher(
         await using (var transaction = await db.Database.BeginTransactionAsync(CancellationToken.None))
         {
             var (delivery, reminder) = await LoadAsync(id, CancellationToken.None);
-            delivery.Finish(status, error);
-            (await db.DeliveryAttempts.SingleAsync(a => a.DeliveryId == id && a.Number == delivery.Attempts)).Settle(LocalTime.Now(clock).Utc, outcome, failure);
+            var (now, _) = LocalTime.Now(clock);
+            delivery.Finish(status, error, now);
+            (await db.DeliveryAttempts.SingleAsync(a => a.DeliveryId == id && a.Number == delivery.Attempts)).Settle(now, outcome, failure);
             // 送出期間使用者可能已改期或取消，此時提醒屬於新的排程，不可覆寫
             if (reminder is not null && reminder.Version == delivery.ReminderVersion)
             {
                 if (delivery.Status == DeliveryStatus.Stopped)
-                    reminder.Cancel(LocalTime.Now(clock).Utc); // 待辦已在途中結束，且確定沒有送出
+                    reminder.Cancel(now); // 待辦已在途中結束，且確定沒有送出
                 else
                     reminder.Settle(delivery.Status switch
                     {

@@ -77,7 +77,10 @@ public static class AdminEndpoints
         admin.MapPost("/summaries/test-message", (TestSummary body, HttpContext context, AdminAttempts attempts, NotificationService notifications, CancellationToken ct) =>
             TestAsync(context, attempts, AuditAction.SendTestSummary, () => notifications.SendSummaryTestAsync(body, ct)));
         admin.MapGet("/deliveries", ([AsParameters] DeliveryQuery query, DeliveryDiagnostics deliveries, TimeProvider clock, CancellationToken ct) =>
-            deliveries.ListAsync(query.ToFilter(LocalTime.Now(clock).Today), query.Page, ct));
+        {
+            var (now, today) = LocalTime.Now(clock);
+            return deliveries.ListAsync(now, query.ToFilter(today), query.Page, ct);
+        });
         admin.MapGet("/deliveries/stats", ([AsParameters] DeliveryQuery query, DeliveryDiagnostics deliveries, TimeProvider clock, CancellationToken ct) =>
         {
             var (now, today) = LocalTime.Now(clock);

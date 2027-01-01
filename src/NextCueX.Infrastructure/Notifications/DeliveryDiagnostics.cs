@@ -24,9 +24,12 @@ public sealed record DeliveryStats(
     int PendingReminders, int Failing, DateTime? LastAcceptedAtUtc, DateTime? LastFailedAtUtc, DateTime? LastUnknownAtUtc,
     DateTime? TrackedSinceUtc, IReadOnlyList<DeliveryOutage> Outages);
 
-/// <summary>一筆投遞，只含可供管理員查看的欄位，不含提醒內容與原始錯誤。HistoryComplete 為 false 代表部分嘗試早於開始記錄歷程的時間。</summary>
+/// <summary>
+/// 一筆投遞，只含可供管理員查看的欄位，不含提醒內容與原始錯誤。Attempts 為已開始的次數，Unsettled 為其中還沒有結果的次數。
+/// NextAttemptAtUtc 只在仍會重試時提供。HistoryComplete 為 false 代表部分嘗試早於開始記錄歷程的時間。
+/// </summary>
 public sealed record DeliveryItem(
-    int Id, DeliveryKind Kind, DateTime ScheduledAtUtc, DeliveryStatus Status, int Attempts, int Retries,
+    int Id, DeliveryKind Kind, DateTime ScheduledAtUtc, DeliveryStatus Status, int Attempts, int Retries, int Unsettled,
     DateTime? LastAttemptAtUtc, DateTime? NextAttemptAtUtc, SendFailure? LastFailure, bool Failing, bool HistoryComplete, SkipReason? SkipReason);
 
 public sealed record DeliveryPage(IReadOnlyList<DeliveryItem> Items, int Total, int Page, int PageSize);
@@ -39,6 +42,13 @@ public sealed class DeliveryDiagnostics(NextCueXDbContext db, NotificationOption
     const int PageSize = 50;
     const int MaxOutages = 10;
 
+    // 列出連續失敗的投遞編號：至少三次已有結果而未確認成功，且仍可重試。統計、明細與服務狀態共用，三者才會一致。
+    // 進行中或途中中斷的嘗試還沒有結果，不算未成功；升級前沒有歷程的也無法證明，因此不計入。
+    public static async Task<IReadOnlyList<int>> ListFailingAsync(NextCueXDbContext db, DateTime asOfUtc, CancellationToken ct) =>
+        [.. (await db.Deliveries.AsNoTracking().Where(d => d.NextAttemptAtUtc != null && d.Attempts >= Delivery.FailingAttempts
+            && db.DeliveryAttempts.Count(a => a.DeliveryId == d.Id && a.SettledAtUtc != null && a.Outcome != SendOutcome.Sent) >= Delivery.FailingAttempts)
+            .ToListAsync(ct)).Where(d => d.RetryAt(asOfUtc) is not null).Select(d => d.Id)];
+
     // 取得觀測當下的概況。
     public async Task<DeliveryStats> GetDeliveryStatsAsync(DateTime asOfUtc, DeliveryFilter filter, CancellationToken ct)
     {
@@ -47,15 +57,15 @@ public sealed class DeliveryDiagnostics(NextCueXDbContext db, NotificationOption
         // 提醒改期後舊的投遞不再有效，因此須核對版本
         var pending = await db.Reminders.CountAsync(r => r.Status == ReminderStatus.Pending || (r.Status == ReminderStatus.Unknown
             && db.Deliveries.Any(d => d.ReminderId == r.Id && d.ReminderVersion == r.Version && d.NextAttemptAtUtc != null)), ct);
-        var failing = await db.Deliveries.CountAsync(d => d.NextAttemptAtUtc != null && d.Attempts >= Delivery.FailingAttempts, ct);
+        var failing = (await ListFailingAsync(db, asOfUtc, ct)).Count;
         return new(asOfUtc, await db.NotificationSettings.AnyAsync(c => c.Enabled, ct), options.Isolated, filter.From, filter.To,
             counts.Sum(c => c.Count), counts, pending, failing,
             await LastAsync(SendOutcome.Sent, ct), await LastAsync(SendOutcome.NotSent, ct), await LastAsync(SendOutcome.Unknown, ct),
             await db.DeliveryAttempts.OrderBy(a => a.Id).Select(a => (DateTime?)a.StartedAtUtc).FirstOrDefaultAsync(ct), await ListOutagesAsync(ct));
     }
 
-    // 依排定時間由新到舊列出一頁。
-    public async Task<DeliveryPage> ListAsync(DeliveryFilter filter, int page, CancellationToken ct)
+    // 依排定時間由新到舊列出一頁，是否仍會重試以觀測時刻判斷。
+    public async Task<DeliveryPage> ListAsync(DateTime asOfUtc, DeliveryFilter filter, int page, CancellationToken ct)
     {
         if (page is < 1 or > 1_000_000)
             throw TodoException.Invalid("page 須為 1 至 1000000。");
@@ -65,11 +75,13 @@ public sealed class DeliveryDiagnostics(NextCueXDbContext db, NotificationOption
             .Select(d => new
             {
                 Delivery = d, Tracked = db.DeliveryAttempts.Count(a => a.DeliveryId == d.Id),
+                Unsettled = db.DeliveryAttempts.Count(a => a.DeliveryId == d.Id && a.SettledAtUtc == null),
                 LastFailure = db.DeliveryAttempts.Where(a => a.DeliveryId == d.Id && a.Failure != null).OrderByDescending(a => a.Number).Select(a => a.Failure).FirstOrDefault(),
             }).ToListAsync(ct);
+        var failing = await ListFailingAsync(db, asOfUtc, ct);
         return new([.. rows.Select(r => new DeliveryItem(r.Delivery.Id, r.Delivery.Kind, r.Delivery.ScheduledAtUtc, r.Delivery.Status, r.Delivery.Attempts,
-            Math.Max(r.Delivery.Attempts - 1, 0), r.Delivery.LastAttemptAtUtc, r.Delivery.NextAttemptAtUtc, r.LastFailure,
-            r.Delivery.NextAttemptAtUtc is not null && r.Delivery.Attempts >= Delivery.FailingAttempts, r.Tracked == r.Delivery.Attempts, r.Delivery.SkipReason))], total, page, PageSize);
+            Math.Max(r.Delivery.Attempts - 1, 0), r.Unsettled, r.Delivery.LastAttemptAtUtc, r.Delivery.RetryAt(asOfUtc), r.LastFailure,
+            failing.Contains(r.Delivery.Id), r.Tracked == r.Delivery.Attempts, r.Delivery.SkipReason))], total, page, PageSize);
     }
 
     // 列出一筆投遞的每次嘗試。

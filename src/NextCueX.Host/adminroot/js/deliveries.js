@@ -7,6 +7,8 @@ const FAILURES = {
   Rejected: '驗證或授權遭拒', RateLimited: '請求過於頻繁', Connection: '連線失敗', Timeout: '逾時', Upstream: '伺服器回應錯誤', Unclear: '原因不明',
 };
 const OUTCOMES = { Sent: 'ntfy 已接受', NotSent: '確定未送出', Unknown: '結果未知' };
+const SUMMARIES = ['Daily', 'Weekly', 'Evening'];
+const SUMMARY_WINDOW = 4 * 60 * 60 * 1000; // 摘要的補送期限，與服務的 SummarySchedule.Window 相同，只用來說明原因
 
 // 兩個時間的間隔，取最大的兩個單位以內，只供了解中斷多久。
 function between(from, to) {
@@ -26,7 +28,7 @@ function current(stats) {
     el('p', {}, '讀取於 ', timeOf(stats.asOfUtc), '。按「查詢」可更新。'),
     el('dl', { class: 'facts' },
       fact('待送提醒', `${stats.pendingReminders} 筆`),
-      fact('連續失敗', stats.failing ? `${stats.failing} 筆嘗試 3 次以上仍待重試` : '沒有', { class: stats.failing > 0 && 'error' }),
+      fact('連續失敗', stats.failing ? `${stats.failing} 筆已有 3 次以上未確認成功，仍待重試` : '沒有', { class: stats.failing > 0 && 'error' }),
       fact('最近一次 ntfy 接受', last(stats.lastAcceptedAtUtc)),
       fact('最近一次確定未送出', last(stats.lastFailedAtUtc)),
       fact('最近一次結果未知', last(stats.lastUnknownAtUtc)),
@@ -62,19 +64,28 @@ function history(item, attempts) {
     missing > 0 && el('p', {}, `較早的 ${missing} 次嘗試沒有歷程，無法得知何時開始失敗。`),
     item.attempts === 0 && attempts.length === 0 && el('p', {}, '還沒有嘗試過。'),
     el('ol', { class: 'attempts' }, attempts.map(a => el('li', {}, `第 ${a.number} 次　`, timeOf(a.startedAtUtc),
-      `　${OUTCOMES[a.outcome]}${a.failure ? `：${FAILURES[a.failure]}` : a.settledAtUtc ? '' : '，正在送出或途中中斷'}`))),
+      // 送出前先記為結果未知，還沒有結果時不可當成結果顯示
+      `　${a.settledAtUtc ? `${OUTCOMES[a.outcome]}${a.failure ? `：${FAILURES[a.failure]}` : ''}` : '尚未結算，可能正在送出，也可能已經中斷'}`))),
     failed && el('p', {}, accepted ? `${missing > 0 ? '有紀錄的' : ''}首次失敗 ${between(failed.settledAtUtc, accepted.settledAtUtc)}後，由 ntfy 接受。` : '這筆尚未觀測到恢復。'),
   ].filter(Boolean);
 }
 
+// 之後是否還會嘗試。沒有下次時間就不會再試，即使狀態仍是等待送出或結果未知，也不可說成暫停。
+function nextOf(item, stats) {
+  if (item.nextAttemptAtUtc) return stats.isolated || !stats.enabled ? ['已暫停重試'] : ['下次嘗試 ', timeOf(item.nextAttemptAtUtc)];
+  if (item.status === 'Sent') return null;
+  const expired = SUMMARIES.includes(item.kind) && ['Pending', 'Unknown'].includes(item.status) && !item.skipReason
+    && new Date(stats.asOfUtc) - new Date(item.scheduledAtUtc) >= SUMMARY_WINDOW;
+  return [expired ? '已過補送時間，不再嘗試' : '不再嘗試'];
+}
+
 // 一筆投遞。展開時才讀取歷程，失敗後重新展開可再試。
-function row(item, paused) {
+function row(item, stats) {
   const body = el('div', { class: 'body' });
-  const next = item.nextAttemptAtUtc ? (paused ? ['已暫停重試'] : ['下次嘗試 ', timeOf(item.nextAttemptAtUtc)]) : item.status === 'Sent' ? [] : ['不再嘗試'];
   const facts = [
-    [`嘗試 ${item.attempts} 次，重試 ${item.retries} 次`],
+    [`嘗試 ${item.attempts} 次，重試 ${item.retries} 次${item.unsettled ? `，其中 ${item.unsettled} 次尚未結算` : ''}`],
     item.lastAttemptAtUtc && ['最後嘗試 ', timeOf(item.lastAttemptAtUtc)],
-    next.length > 0 && next,
+    nextOf(item, stats),
     item.lastFailure && [`最近失敗：${FAILURES[item.lastFailure]}`],
     item.skipReason === 'Empty' && [item.attempts ? '內容已空，停止重試' : '空報已略過'],
     !item.historyComplete && ['歷程不全'],
@@ -144,7 +155,7 @@ export async function renderDeliveries(page) {
       }, error), { disabled: target < 1 || target > pages });
       return control;
     };
-    results.replaceChildren(...list.total ? [totals(stats), el('ol', { class: 'deliveries' }, list.items.map(item => row(item, paused))),
+    results.replaceChildren(...list.total ? [totals(stats), el('ol', { class: 'deliveries' }, list.items.map(item => row(item, stats))),
       pages > 1 && el('div', { class: 'actions' }, turnTo('上一頁', number - 1), turnTo('下一頁', number + 1))].filter(Boolean) : []);
     return true;
   }

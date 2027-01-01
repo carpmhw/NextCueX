@@ -121,11 +121,12 @@ function trial(view, channel, changed, refresh) {
   const preview = button('預覽', () => {
     const selected = kind.value;
     if (ready()) busy(preview, async () => {
-      const { from, to, groups, total, skipped } = await api('GET', `/summaries/${selected}/preview`);
+      const { date, from, to, groups, total, skipEmpty } = await api('GET', `/summaries/${selected}/preview`);
       if (kind.value !== selected) return; // 期間已改選其他報別
-      const period = `${KINDS[selected]} ${dayOf(from)}${from === to ? '' : `–${dayOf(to)}`}`;
-      result.textContent = total ? `${period}，共 ${total} 筆：${groups.map(g => `${g.label} ${g.count} 筆`).join('、')}。`
-        : `${period}，沒有任何事項，${skipped ? '依設定不會傳送' : '會傳送一則沒有事項的提示'}。`;
+      const basis = `以台北今天（${dayOf(date)}）模擬${KINDS[selected]}，期間${from === to ? ` ${dayOf(from)}` : `為下週 ${dayOf(from)}–${dayOf(to)}`}`;
+      // 這裡只模擬內容。實際是否送出還要看報別、通知與隔離，因此空報只說明條件
+      result.textContent = total ? `${basis}，共 ${total} 筆：${groups.map(g => `${g.label} ${g.count} 筆`).join('、')}。空報偏好為${skipEmpty ? '略過' : '仍傳送提示'}。`
+        : `${basis}，沒有任何事項。${skipEmpty ? '依設定略過空報，不會送出。' : '若報別與通知都已啟用且沒有隔離，空報會送出一則提示。'}`;
     }, error);
   });
   // 目的地已被改過時不傳送，載入最新內容由使用者重新決定。
@@ -145,6 +146,6 @@ function trial(view, channel, changed, refresh) {
       ask('傳送模擬摘要', `會實際發布一則標明測試的${KINDS[kind.value]}到 ${channel.url} 的 Topic「${channel.topic}」，訂閱的裝置都會收到。內容是固定的假資料，不含你的待辦，也不影響正式排程。`, run);
   }, { disabled: view.isolated });
   return el('section', { class: 'panel pad gap' }, el('h2', {}, '預覽與試送'),
-    el('p', {}, '預覽以目前的待辦計算筆數，不會傳送。'), field('報別', kind),
+    el('p', {}, '預覽以台北今天與目前的待辦計算筆數，不會傳送，也不代表先前期別補送的內容。'), field('報別', kind),
     el('div', { class: 'actions' }, preview, send), result, error);
 }

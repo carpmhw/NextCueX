@@ -24,9 +24,10 @@ public sealed partial class NotificationService
     public async Task<SummaryPreview> PreviewSummaryAsync(DeliveryKind kind, CancellationToken ct)
     {
         var plan = (await summaries.GetAsync(ct)).PlanOf(kind);
-        var summary = await tasks.SummarizeForAsync(kind, LocalTime.Now(clock).Today, ct);
+        var (_, today) = LocalTime.Now(clock);
+        var summary = await tasks.SummarizeForAsync(kind, today, ct);
         var groups = summary.Groups.Where(g => g.Count > 0).Select(g => new SummaryPreviewGroup(g.Label, g.Count)).ToArray();
-        return new(kind, summary.From, summary.To, groups, groups.Sum(g => g.Count), groups.Length == 0 && plan.SkipEmpty);
+        return new(kind, today, summary.From, summary.To, groups, groups.Sum(g => g.Count), plan.SkipEmpty);
     }
 
     // 發布一則模擬摘要。內容為固定的假資料，不建立投遞，因此不影響正式期別與重試。通知停用時不送出。
