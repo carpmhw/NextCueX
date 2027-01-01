@@ -34,6 +34,8 @@ public static class TodoJson
         options.Converters.Add(new EnumNameConverter<ReminderStatus>());
         options.Converters.Add(new EnumNameConverter<DeliveryKind>());
         options.Converters.Add(new EnumNameConverter<DeliveryStatus>());
+        options.Converters.Add(new EnumNameConverter<SendOutcome>());
+        options.Converters.Add(new EnumNameConverter<SendFailure>());
         options.Converters.Add(new EnumNameConverter<ClientAuth>());
         options.Converters.Add(new EnumNameConverter<ClientAccess>());
         options.Converters.Add(new EnumNameConverter<AuditAction>());

@@ -37,7 +37,7 @@ public sealed class NotificationDispatcher(
 
     // 是否有通知連續三次未成功且仍在重試。通知本身送不出去，只能由服務狀態告知。
     public static Task<bool> IsFailingAsync(NextCueXDbContext db, CancellationToken ct) =>
-        db.Deliveries.AnyAsync(d => d.NextAttemptAtUtc != null && d.Attempts >= 3, ct);
+        db.Deliveries.AnyAsync(d => d.NextAttemptAtUtc != null && d.Attempts >= Delivery.FailingAttempts, ct);
 
     // 將到期的提醒與摘要轉成投遞紀錄。投遞鍵唯一，因此每次排程最多一筆。通知停用時回傳 false。
     async Task<bool> PlanAsync(CancellationToken ct)
@@ -119,13 +119,13 @@ public sealed class NotificationDispatcher(
                 return true;
             }
             (key, previous, (title, message)) = (delivery.Key, delivery.Status, content);
-            delivery.Begin(now);
+            db.DeliveryAttempts.Add(delivery.Begin(now));
             reminder?.Settle(ReminderStatus.Unknown);
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
         }
 
-        var (outcome, error) = await notifier.SendAsync(target, key, title, message, ct);
+        var (outcome, failure, error) = await notifier.SendAsync(target, key, title, message, ct);
         var status = outcome switch
         {
             SendOutcome.Sent => DeliveryStatus.Sent,
@@ -138,6 +138,7 @@ public sealed class NotificationDispatcher(
         {
             var (delivery, reminder) = await LoadAsync(id, CancellationToken.None);
             delivery.Finish(status, error);
+            (await db.DeliveryAttempts.SingleAsync(a => a.DeliveryId == id && a.Number == delivery.Attempts)).Settle(LocalTime.Now(clock).Utc, outcome, failure);
             // 送出期間使用者可能已改期或取消，此時提醒屬於新的排程，不可覆寫
             if (reminder is not null && reminder.Version == delivery.ReminderVersion)
             {

@@ -28,6 +28,7 @@ public static class Notifications
             provider.GetRequiredService<TimeProvider>()));
         services.AddScoped<INotificationTester>(provider => provider.GetRequiredService<NtfyNotifier>());
         services.AddScoped<NotificationDispatcher>();
+        services.AddScoped<DeliveryDiagnostics>();
         services.AddHostedService<NotificationSchedule>();
     }
 

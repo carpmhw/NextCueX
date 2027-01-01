@@ -28,8 +28,11 @@ public class NtfyNotifierTests
     /// <summary>以正式的處理器連線。</summary>
     static NtfyNotifier Real() => new(new HttpClient(NtfyNotifier.CreateHandler()), TimeProvider.System);
 
-    static Task<(SendOutcome Outcome, string? Error)> Send(NtfyNotifier notifier, NotificationTarget target) =>
-        notifier.SendAsync(target, "reminder-1-v1", "待辦提醒", "備份", default);
+    static async Task<(SendOutcome Outcome, string? Error)> Send(NtfyNotifier notifier, NotificationTarget target)
+    {
+        var (outcome, _, error) = await notifier.SendAsync(target, "reminder-1-v1", "待辦提醒", "備份", default);
+        return (outcome, error);
+    }
 
     [Fact]
     public async Task 三種連線方式各自帶入正確的標頭_切換後不殘留()
@@ -204,7 +207,7 @@ public class NtfyNotifierTests
         // 略過設定時的檢查，模擬網域解析到外部位址。連線前就拒絕，因此不會真的連出去。
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         var result = await Real().SendAsync(Direct with { Url = url }, "k", "t", "m", limit.Token);
-        Assert.Equal((SendOutcome.NotSent, "無法連線"), result);
+        Assert.Equal((SendOutcome.NotSent, (SendFailure?)SendFailure.Connection, (string?)"無法連線"), result);
     }
 
     [Fact]

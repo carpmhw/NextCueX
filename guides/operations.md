@@ -43,7 +43,7 @@ scripts/copy-backups.sh 使用者@主機:目錄/
 |---|---|
 | `BACKUP_STALE` | 最近 48 小時沒有成功的備份 |
 | `BACKUP_COPY_STALE` | 曾啟用異機備份，但最近 48 小時沒有送達 |
-| `NOTIFICATION_FAILING` | 有手機通知連續三次未成功，仍在重試 |
+| `NOTIFICATION_FAILING` | 有手機通知連續三次未成功，仍在重試。可在後台的[投遞診斷](admin.md#4-追查手機通知)查看原因 |
 | `NOTIFICATION_ISOLATED` | 通知隔離已開啟，不會送出任何通知 |
 
 ## 還原演練

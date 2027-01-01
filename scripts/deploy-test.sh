@@ -165,7 +165,7 @@ NEXTCUEX_ADMIN_KEY='' refuses "只設定憑證而沒有私鑰" "NextCueX:Admin:K
 compose_admin up -d --wait
 same "改用自備憑證" "$(openssl x509 -in "$work/admin.crt" -noout -fingerprint -sha256 | sed 's/.*=//; s/://g' | tr A-F a-f)" "$(served)"
 same "HTTPS 可開啟登入頁" 200 "$(admin_code /admin/)"
-for file in theme.js app.js js/{api,ui,clients,notifications,pages}.js app.css icon.svg icon-dark.svg; do same "提供後台 $file" 200 "$(admin_code "/admin/$file")"; done
+for file in theme.js app.js js/{api,ui,clients,notifications,deliveries,pages}.js app.css icon.svg icon-dark.svg; do same "提供後台 $file" 200 "$(admin_code "/admin/$file")"; done
 same "原埠沒有後台" "404 404" "$(for path in /admin/ /admin/api/session; do curl -s -o /dev/null -w '%{http_code} ' "http://127.0.0.1:5190$path"; done | xargs)"
 same "後台埠沒有待辦" 404 "$(admin_code /api/tasks -H "Authorization: Bearer $token")"
 same "後台埠不接受 HTTP" 000 "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5195/admin/ || true)"
@@ -340,6 +340,7 @@ compose_notify stop ntfy
 second=$(remind n2 2)
 for _ in $(seq 30); do api "/api/reminders?taskId=2" | jq -e '.items[-1].deliveries[0].lastError' >/dev/null && break; sleep 1; done
 same "通知服務停止時記為尚未送出" "Pending 無法連線" "$(api "/api/reminders?taskId=2" | jq -r '.items[-1] | "\(.status) \(.deliveries[0].lastError)"')"
+same "投遞診斷列出成功與失敗的分類" "Pending Connection,Sent " "$(admin /admin/api/deliveries | jq -r '[.items[] | "\(.status) \(.lastFailure // "")"] | join(",")')"
 third=$(remind n3 5)
 save_logs
 compose stop app

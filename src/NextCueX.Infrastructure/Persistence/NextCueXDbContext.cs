@@ -12,6 +12,7 @@ public sealed class NextCueXDbContext(DbContextOptions<NextCueXDbContext> option
     public DbSet<TaskEvent> TaskEvents => Set<TaskEvent>();
     public DbSet<Reminder> Reminders => Set<Reminder>();
     public DbSet<Delivery> Deliveries => Set<Delivery>();
+    public DbSet<DeliveryAttempt> DeliveryAttempts => Set<DeliveryAttempt>();
     public DbSet<RequestRecord> RequestRecords => Set<RequestRecord>();
     public DbSet<Client> Clients => Set<Client>();
     public DbSet<ClientSetup> ClientSetups => Set<ClientSetup>();
@@ -30,6 +31,8 @@ public sealed class NextCueXDbContext(DbContextOptions<NextCueXDbContext> option
         configuration.Properties<ReminderStatus>().HaveConversion<string>();
         configuration.Properties<DeliveryKind>().HaveConversion<string>();
         configuration.Properties<DeliveryStatus>().HaveConversion<string>();
+        configuration.Properties<SendOutcome>().HaveConversion<string>();
+        configuration.Properties<SendFailure>().HaveConversion<string>();
         configuration.Properties<ClientAuth>().HaveConversion<string>();
         configuration.Properties<ClientAccess>().HaveConversion<string>();
         configuration.Properties<AuditAction>().HaveConversion<string>();
@@ -58,6 +61,12 @@ public sealed class NextCueXDbContext(DbContextOptions<NextCueXDbContext> option
             delivery.HasOne<Reminder>().WithMany().HasForeignKey(d => d.ReminderId).OnDelete(DeleteBehavior.Restrict);
             delivery.HasIndex(d => d.Key).IsUnique();
             delivery.HasIndex(d => d.NextAttemptAtUtc);
+        });
+        model.Entity<DeliveryAttempt>(attempt =>
+        {
+            attempt.HasOne<Delivery>().WithMany().HasForeignKey(a => a.DeliveryId).OnDelete(DeleteBehavior.Restrict);
+            attempt.HasIndex(a => new { a.DeliveryId, a.Number }).IsUnique();
+            attempt.HasIndex(a => a.SettledAtUtc);
         });
         model.Entity<RequestRecord>().HasKey(r => r.RequestId);
         model.Entity<Client>(client =>

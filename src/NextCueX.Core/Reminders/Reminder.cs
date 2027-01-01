@@ -56,6 +56,9 @@ public sealed class Delivery
 {
     const int MaxBackoffMinutes = 15;
 
+    /// <summary>嘗試達到這個次數仍待重試時，視為連續失敗。</summary>
+    public const int FailingAttempts = 3;
+
     public int Id { get; private set; }
 
     /// <summary>唯一投遞鍵，同時作為 ntfy 的序號，重送時手機會更新原通知而不是再跳一則。只可含英數字、- 與 _。</summary>
@@ -74,13 +77,14 @@ public sealed class Delivery
 
     public string? LastError { get; private set; }
 
-    // 送出前先標示為結果未知並排好重試。送出途中程式中斷時，留下的紀錄才會如實，且重啟後會再試。
-    public void Begin(DateTime nowUtc)
+    // 送出前先標示為結果未知並排好重試，並回傳這次嘗試的紀錄。送出途中程式中斷時，留下的紀錄才會如實，且重啟後會再試。
+    public DeliveryAttempt Begin(DateTime nowUtc)
     {
         Status = DeliveryStatus.Unknown;
         Attempts++;
         LastAttemptAtUtc = nowUtc;
         NextAttemptAtUtc = nowUtc.AddMinutes(Math.Min(Math.Pow(2, Attempts - 1), MaxBackoffMinutes));
+        return new() { DeliveryId = Id, Number = Attempts, StartedAtUtc = nowUtc };
     }
 
     // 記錄結果。確定沒送出時回到嘗試前的狀態：先前若曾結果未知，這次失敗並不能證明前一次沒送達。
