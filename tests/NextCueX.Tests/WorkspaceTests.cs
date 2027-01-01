@@ -6,7 +6,7 @@ namespace NextCueX.Tests;
 public class WorkspaceTests
 {
     // 頁面使用的指令碼。瀏覽器案例會核對實際載入的檔案與此一致，新增模組時才不會漏驗。
-    internal static readonly string[] Scripts = ["/app.js", "/js/api.js", "/js/ui.js", "/js/tasks.js", "/js/editor.js", "/js/conflict.js"];
+    internal static readonly string[] Scripts = ["/app.js", "/js/api.js", "/js/ui.js", "/js/tasks.js", "/js/reminders.js", "/js/reminder-sheet.js", "/js/editor.js", "/js/conflict.js"];
     static readonly string[] Files = ["/", "/index.html", .. Scripts, "/app.css", "/digits.ttf",
         "/icon.svg", "/icon-dark.svg", "/apple-touch-icon.png", "/icon-192.png"];
 

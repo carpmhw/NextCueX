@@ -26,7 +26,7 @@ public sealed class Chromium : IAsyncLifetime
 }
 
 /// <summary>以手機尺寸的瀏覽器操作真實服務，並由 API 或 MCP 核對實際儲存的內容。</summary>
-public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromium>, IDisposable
+public sealed partial class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromium>, IDisposable
 {
     readonly TestApp _app = TestApp.ForBrowser();
     readonly List<string> _errors = [];
@@ -74,11 +74,11 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
     }
 
     /// <summary>開啟頁面，時鐘與服務一致。</summary>
-    async Task<IPage> Open(int width = 390)
+    async Task<IPage> Open(int width = 390, string zone = "Asia/Taipei")
     {
         var context = await chromium.Browser.NewContextAsync(new()
         {
-            ViewportSize = new() { Width = width, Height = 844 }, HasTouch = true, IsMobile = true, Locale = "zh-TW", TimezoneId = "Asia/Taipei",
+            ViewportSize = new() { Width = width, Height = 844 }, HasTouch = true, IsMobile = true, Locale = "zh-TW", TimezoneId = zone,
         });
         context.SetDefaultTimeout(5000);
         var page = await context.NewPageAsync();
@@ -89,9 +89,9 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
     }
 
     /// <summary>輸入 token 登入，等到清單出現。</summary>
-    async Task<IPage> Login(int width = 390, TestClient? client = null)
+    async Task<IPage> Login(int width = 390, TestClient? client = null, string zone = "Asia/Taipei")
     {
-        var page = await Open(width);
+        var page = await Open(width, zone);
         await page.GetByLabel("Token").FillAsync((client ?? TestApp.Phone).Token);
         await Button(page, "登入").ClickAsync();
         await Expect(Tab(page, "今天")).ToBeVisibleAsync();

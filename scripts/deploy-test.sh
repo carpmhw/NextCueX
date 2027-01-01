@@ -119,7 +119,7 @@ step "手機頁"
 # 寫入使用過時的版本，通過來源檢查時回 409，不會改變資料
 from_origin() { curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -H "Origin: $1" \
     http://127.0.0.1:5190/api/tasks/1/status -d '{"requestId":"w1","expectedVersion":1,"status":"Todo"}'; }
-for file in / /app.js /js/{api,ui,tasks,editor,conflict}.js /app.css /digits.ttf /icon.svg; do
+for file in / /app.js /js/{api,ui,tasks,reminders,reminder-sheet,editor,conflict}.js /app.css /digits.ttf /icon.svg; do
     same "提供 $file" 200 "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:5190$file")"
     same "其他網址不提供 $file" 404 "$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:5190$file")"
 done

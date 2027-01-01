@@ -48,9 +48,8 @@ export function toast(text, action, run) {
   clearTimeout(toast.timer);
   box.replaceChildren(el('span', {}, text));
   if (action) box.append(el('button', { type: 'button', onclick: () => { box.hidePopover(); run(); } }, action));
-  // 編輯畫面開啟時，畫面以外的按鈕都無法點擊，因此移入其中。
-  const sheet = $('#sheet');
-  (sheet.open ? sheet : document.body).append(box);
+  // 對話框開啟時，畫面以外的按鈕都無法點擊，因此移入最上層的那一個。提醒會疊在編輯畫面之上，在文件中也排在後面。
+  ([...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body).append(box);
   box.showPopover();
   toast.timer = setTimeout(() => box.hidePopover(), action ? 7000 : 4000);
 }

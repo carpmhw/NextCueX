@@ -1,4 +1,6 @@
 import { api, setStatus } from './api.js';
+import { openReminders } from './reminder-sheet.js';
+import { isComplete, moreReminders, nextReminders, refreshReminders, reminderError, upcoming } from './reminders.js';
 import { $, STATUS, clientName, el, fullDate, isClosed, nearDate, reminderNote, toast, weekday } from './ui.js';
 
 const PAGE_SIZE = 50;
@@ -54,6 +56,7 @@ export async function load() {
     $('#login').hidden = true;
     $('#app').hidden = false;
     render();
+    refreshReminders(enoughReminders); // 待辦先顯示，提醒查到後再補上
   } catch (error) {
     if (current !== latestLoad || error.code === 'UNAUTHORIZED') return;
     toast(error.message, '重試', load);
@@ -70,6 +73,38 @@ function recentChange(task) {
   return `${clientName(change.client, data.me)} ${ago}${{ Created: '新增', StatusChanged: '改了狀態' }[change.type] ?? '修改'}`;
 }
 
+// 提醒的時間。服務固定以台北時間回傳，直接取用，不受手機時區影響。
+const reminderTime = reminder => `${nearDate(reminder.remindAt.slice(0, 10), data.today)} ${reminder.remindAt.slice(11, 16)}`;
+
+// 清單上還沒結束的待辦。已結束的不會有等待送出的提醒，不需要查。
+const openRows = () => [...document.querySelectorAll('#list .item:not(.closed)')];
+
+// 目前畫面需要的提醒是否都找到了，找齊就不必再取下一頁。
+function enoughReminders() {
+  if (view === 'reminders') return upcoming().length > 0;
+  const next = nextReminders();
+  return openRows().every(row => next.has(Number(row.dataset.id)));
+}
+
+// 在清單填入下次提醒。還沒查完又找不到時如實標示，不可讓人以為沒有提醒。
+// 只改文字而不重建清單，提醒較晚查到時，按到一半的點擊與焦點才不會遺失。
+function fillReminders() {
+  const error = reminderError();
+  $('#remind-error').hidden = !error;
+  $('#remind-error span').textContent = error ? `提醒還沒查完。${error}` : '';
+  if (view === 'reminders') return;
+  const next = nextReminders();
+  for (const row of openRows()) {
+    const reminder = next.get(Number(row.dataset.id));
+    const node = row.querySelector('.remind');
+    node.textContent = reminder ? `提醒 ${reminderTime(reminder)}` : isComplete() ? '' : '提醒尚未確認';
+    node.hidden = !node.textContent;
+  }
+}
+
+// 提醒資料更新後補到畫面上。
+export const showReminders = () => view === 'reminders' ? render() : fillReminders();
+
 // 一筆待辦的列。圓圈直接完成，其餘範圍開啟編輯。
 function row(task) {
   const date = task.dueDate ?? task.dueAt?.slice(0, 10);
@@ -81,10 +116,18 @@ function row(task) {
       el('span', { class: 'facts' },
         task.priority === 'High' && el('span', { class: 'late' }, '重要'),
         due && el('span', { class: task.isOverdue ? 'late' : null }, due),
+        el('span', { class: 'remind', hidden: true }),
         task.dateHint && el('span', {}, `你說「${task.dateHint}」`),
         task.project && el('span', {}, task.project),
         recentChange(task) && el('span', { class: 'ai' }, recentChange(task)))));
 }
+
+// 總覽的一筆提醒，點選後開啟所屬的待辦。
+const reminderRow = reminder => el('li', { class: 'item', 'data-id': reminder.id },
+  el('button', { type: 'button', class: 'open', onclick: () => openTask(reminder.taskId) },
+    el('b', {}, reminder.taskTitle),
+    el('span', { class: 'facts' }, el('span', {}, reminderTime(reminder)))),
+  el('button', { type: 'button', class: 'adjust', 'aria-label': `調整「${reminder.taskTitle}」的提醒`, onclick: () => openReminders(reminder.taskId) }, '調整'));
 
 let settling = false;
 
@@ -148,6 +191,15 @@ const VIEWS = {
     if (!data.found.total) return [empty('找不到符合的事', '換個關鍵字，或勾選包含已完成。')];
     return [section(query.trim() ? `符合「${query.trim()}」` : withClosed ? '全部' : '所有未完成', data.found.items, data.found.total), more(data.found)];
   },
+  reminders() {
+    const list = upcoming();
+    const rest = !isComplete() && !reminderError() && el('button', { type: 'button', class: 'more', onclick: event => {
+      event.target.disabled = true;
+      moreReminders(() => upcoming().length > list.length);
+    } }, '載入更多提醒');
+    if (list.length) return [el('ul', { class: 'plain' }, list.map(reminderRow)), rest];
+    return isComplete() ? [empty('沒有即將到來的提醒', '打開一筆待辦，就能設定要在什麼時候提醒你。')] : [empty('提醒還沒查完', '查到之後會列在這裡。')];
+  },
 };
 
 // 今天的頁首是日曆紙，其他分頁說明可以做什麼。
@@ -165,10 +217,14 @@ function head() {
     overdue: ['逾期', '改個日期，或取消不做了。'],
     review: ['待回顧', '現在要做、再等等，還是算了？'],
     inbox: ['收件匣', '想清楚要做的，就把狀態改成待辦。'],
+    reminders: ['提醒', '即將到來的提醒，以台北時間顯示。'],
     search: ['搜尋'],
   }[view];
   return [el('div', { class: 'title' }, el('h1', {}, title), text && el('p', {}, text)), view === 'search' && searchBox()].filter(Boolean);
 }
+
+// 提醒沒查完時，由使用者決定再查一次，從中斷的那一頁繼續。
+export const retryReminders = () => moreReminders(enoughReminders);
 
 let typing;
 
@@ -191,6 +247,7 @@ function render() {
   const focused = document.activeElement.closest('#list [data-id]');
   const part = document.activeElement.className;
   $('#list').replaceChildren(...VIEWS[view]().filter(Boolean));
+  fillReminders();
   if (focused) $(`#list [data-id="${focused.dataset.id}"] .${part}`)?.focus({ preventScroll: true });
 
   const count = { today: data.groups.dueInPeriod.length, overdue: data.groups.overdue.length, review: data.groups.review.length, inbox: data.inbox.total };

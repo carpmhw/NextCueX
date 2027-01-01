@@ -1,5 +1,6 @@
 import { api, setStatus, write } from './api.js';
 import { showDifferences } from './conflict.js';
+import { openReminders } from './reminder-sheet.js';
 import { $, FIELDS, PRIORITY, STATUS, clientName, el, fullDate, isClosed, localTime, reminderNote, toast } from './ui.js';
 
 let list;
@@ -81,6 +82,8 @@ export function openSheet(task, events = [], draft = {}) {
     task?.dateHint && el('div', { class: 'said' }, el('q', {}, task.dateHint), el('p', { class: 'hint' }, `你在 ${fullDate(task.dateHintRecordedOn, data.today)}說的時間。設定期限後，這句話會移除。`)),
     el('div', { class: 'pair' }, field('dueDate', el('input', { type: 'date', max: '9999-12-31' })), field('dueTime', el('input', { type: 'time' }), '不確定幾點就留空')),
     field('reviewDate', el('input', { type: 'date', max: '9999-12-31' }), '到這天再提出來看，不算逾期'),
+    // 提醒有自己的版本，另開畫面逐筆儲存，這裡還沒儲存的修改不受影響。
+    task && el('button', { type: 'button', class: 'second', onclick: () => openReminders(task.id) }, '提醒與投遞紀錄'),
     el('div', { class: 'pair' },
       field('status', el('select', {}, statuses.map(status => el('option', { value: status }, STATUS[status])))),
       field('project', el('input', { list: 'projects', autocomplete: 'off' }))),

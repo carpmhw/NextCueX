@@ -32,6 +32,7 @@
 <div id="app" hidden>
   <header id="top"></header>
   <main id="list"></main>
+  <div id="remind-error" aria-live="polite" hidden><span></span><button type="button">再查一次提醒</button></div>
   <div id="bar">
     <button type="button" id="add">新增</button>
     <nav aria-label="清單">
@@ -39,12 +40,17 @@
       <button type="button" data-view="overdue">逾期<small class="late"></small></button>
       <button type="button" data-view="review">待回顧<small></small></button>
       <button type="button" data-view="inbox">收件匣<small></small></button>
+      <button type="button" data-view="reminders">提醒</button>
       <button type="button" data-view="search">搜尋</button>
     </nav>
   </div>
 </div>
 
 <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+<dialog id="reminders" aria-labelledby="reminders-title">
+  <div class="sheet-head"><h1 id="reminders-title" tabindex="-1">提醒</h1><button type="button">關閉</button></div>
+  <div id="reminders-body"></div>
+</dialog>
 <div id="toast" popover="manual" role="status"></div>
 <noscript>這個頁面需要啟用 JavaScript。</noscript>
 </body>
