@@ -89,6 +89,11 @@ label.open { cursor: pointer; }
 .quick button { padding-inline: .75rem; border: 1px solid var(--edge); border-radius: .45rem; font-size: .875rem; }
 .quick label { flex: 1 0 100%; font-size: .875rem; font-weight: 700; }
 .quick input { flex: 1 1 8rem; width: auto; min-width: 0; }
+.quick > :is(.conflict, .error) { flex: 1 0 100%; margin: 0; }
+.quick .conflict { padding: .75rem; }
+.quick .conflict h3 { margin: 0; font-size: 1rem; }
+.stray .hint, .stray .quick { margin-inline: 1.25rem; }
+.stray .hint { margin-bottom: .5rem; }
 .empty { margin: 1.25rem; color: var(--sub); }
 .empty b { display: block; color: var(--text); font-size: 1rem; }
 .adjust { flex: none; margin-right: -.75rem; padding-inline: .75rem; color: var(--green); font-weight: 700; }

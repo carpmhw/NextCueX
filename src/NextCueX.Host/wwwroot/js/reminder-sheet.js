@@ -38,13 +38,37 @@ export function onReminderSaved(handler) {
 // 提醒的時間。服務固定以台北時間回傳，直接取用，不受手機時區影響。
 const moment = at => `${fullDate(at.slice(0, 10), sheet.today)} ${at.slice(11, 16)}`;
 
-// 讀取待辦與它的全部提醒。已展開的頁一起重讀，兩頁之間若有新增，同一筆可能出現兩次，因此以編號去重。
+// 讀取一頁提醒，服務由舊到新排列。
+const readPage = (taskId, page) => api(`/api/reminders?${new URLSearchParams({ taskId, pageSize: PAGE_SIZE, page })}`);
+// 合併各頁。兩頁之間若有新增，同一筆可能出現兩次，因此以編號去重。
+const merge = reminders => [...new Map(reminders.map(reminder => [reminder.id, reminder])).values()];
+
+// 讀取待辦與它的全部提醒，已展開的頁一起重讀。
 async function read(target) {
-  const [{ task }, ...results] = await Promise.all([api(`/api/tasks/${target.taskId}`), ...Array.from({ length: target.pages }, (_, index) =>
-    api(`/api/reminders?${new URLSearchParams({ taskId: target.taskId, pageSize: PAGE_SIZE, page: index + 1 })}`))]);
-  const reminders = [...new Map(results.flatMap(result => result.items).map(reminder => [reminder.id, reminder])).values()];
-  Object.assign(target, { task, reminders, total: results[0].total, today: results[0].serverToday });
+  const [{ task }, ...results] = await Promise.all([api(`/api/tasks/${target.taskId}`),
+    ...Array.from({ length: target.pages }, (_, index) => readPage(target.taskId, index + 1))]);
+  Object.assign(target, { task, reminders: merge(results.flatMap(result => result.items)), total: results[0].total, today: results[0].serverToday });
 }
+
+// 重新讀取並依編號找出草稿的提醒。改期會改變排序，提醒可能已移到還沒展開的頁，因此逐頁往後找，找到即停。
+// 頁數以這一輪開始時的總數為限。草稿已放棄或換成另一筆時不再取頁，找不到時回傳 undefined。
+// 新增沒有目標，待辦已結束時也不能改期，原因已經明確，兩者都不必往後找。
+async function locate(target, draft) {
+  await read(target);
+  const last = Math.ceil(target.total / PAGE_SIZE);
+  const needed = draft.kind === 'cancel' || draft.kind !== 'create' && !isClosed(target.task);
+  let found = target.reminders.find(reminder => reminder.id === draft.id);
+  while (needed && !found && target.pages < last && isCurrent(target, draft)) {
+    const { items } = await readPage(target.taskId, target.pages + 1);
+    target.pages++;
+    target.reminders = merge([...target.reminders, ...items]);
+    found = items.find(reminder => reminder.id === draft.id);
+  }
+  return found;
+}
+
+// 草稿是否仍在處理中。放棄、關閉、換成另一筆或登出後，較晚的回應都要作廢。
+const isCurrent = (target, draft) => target === sheet && target.draft === draft;
 
 // 開啟一筆待辦的提醒。一律重新讀取，等待期間若已開啟另一筆或登出就作罷。
 export async function openReminders(taskId) {
@@ -92,7 +116,11 @@ const focusItem = id => ($(`#reminders [data-id="${id}"] button`) ?? $('#reminde
 $('#reminders .sheet-head button').addEventListener('click', () => { if (!sheet.saving) $('#reminders').close(); });
 $('#reminders').addEventListener('cancel', event => { if (sheet.saving) event.preventDefault(); });
 // 只要送出過就更新清單，不論結果。沒收到回應時，服務可能已經寫入。
-$('#reminders').addEventListener('close', () => { if (sheet?.touched) saved(); });
+// 關閉也代表放棄草稿，但儲存途中被關閉的要留著，失敗時才能還原。
+$('#reminders').addEventListener('close', () => {
+  if (sheet && !sheet.saving) sheet.draft = null;
+  if (sheet?.touched) saved();
+});
 
 // 載入尚未列出的下一批。
 async function more(event) {
@@ -122,7 +150,8 @@ function start(kind, reminder) {
   const from = reminder?.remindAt;
   const later = kind === 'snooze' && Math.floor((Math.max(Date.parse(from), Date.now()) + HOUR) / 1000) * 1000;
   sheet.draft = {
-    kind, id: reminder?.id, version: reminder?.version, attempt: ++attempts, error: '', conflict: null,
+    kind, id: reminder?.id, version: reminder?.version, from: reminder && moment(from), attempt: ++attempts, error: '', conflict: null,
+    lost: false, // 找不到目標的最新內容，查到之前不可送出
     date: kind === 'move' ? from.slice(0, 10) : '', time: kind === 'move' ? from.slice(11, 16) : '',
     later: later && `${new Date(later + 8 * HOUR).toISOString().slice(0, 19)}+08:00`, // 台北沒有日光節約，時差固定
   };
@@ -144,8 +173,54 @@ function back() {
   if (error) refreshSheet();
 }
 
-// 儲存失敗時保留輸入。內容過時就重新讀取並列出差異，版本改用剛讀到的，但要由使用者再按一次才會送出。
-// 已經沒有東西可取消時直接結束，不留下無法完成的表單。
+// 找出目標的最新內容並與草稿核對。版本改用剛讀到的，但要由使用者再按一次才會送出。
+// 已經沒有東西可取消時直接結束，不留下無法完成的表單。查不到時標示後停下，不可沿用舊內容或改到其他提醒。
+// 回傳結果是否還需要顯示，期間已放棄時為 false。
+async function check(target, draft) {
+  try {
+    const latest = await locate(target, draft);
+    if (!isCurrent(target, draft)) return false;
+    draft.lost = false;
+    draft.error = PROBLEM[draft.code];
+    // 結束待辦會連帶停用提醒並改變版本，服務因此先回版本衝突。真正的原因是待辦已結束，套用也不會成功。
+    if (draft.kind !== 'cancel' && isClosed(target.task)) draft.error = PROBLEM.TASK_CLOSED;
+    else if (draft.kind !== 'create' && !latest) {
+      draft.lost = true;
+      draft.error = '找不到這個提醒的最新內容，它可能剛又被改過。';
+    } else if (draft.kind === 'cancel' && !canCancel(latest)) {
+      draft.error += draft.code === 'VERSION_CONFLICT' ? `，目前是「${RESULT[latest.status]}」，沒有可以取消的通知。` : '';
+      target.draft = null;
+    } else if (draft.kind !== 'create' && draft.code === 'VERSION_CONFLICT') {
+      draft.version = latest.version;
+      draft.conflict = { theirs: latest, mine: draft.kind === 'cancel' ? '取消提醒' : moment(remindAt(draft)) };
+    }
+  } catch (problem) {
+    draft.lost = draft.kind !== 'create';
+    draft.error = problem.message;
+    return isCurrent(target, draft);
+  }
+  return true;
+}
+
+// 使用者要求再找一次。查詢途中仍可放棄，關閉畫面也視為放棄，不再重新開啟。日期與時間要先填好才能比對。
+async function recheck(event) {
+  if (!event.target.form.reportValidity()) return;
+  const target = sheet;
+  const { draft } = target;
+  event.target.disabled = true;
+  event.target.textContent = '查詢中…';
+  if (await check(target, draft)) settle(target, draft);
+}
+
+// 重畫核對後的結果。草稿已結束時改以短訊息說明，並回到那一筆。
+function settle(target, draft) {
+  render();
+  if (target.draft) return;
+  toast(draft.error);
+  focusItem(draft.id);
+}
+
+// 儲存失敗時保留輸入，內容過時就先核對最新內容。
 async function fail(target, error) {
   const { draft } = target;
   draft.error = PROBLEM[error.code] ?? error.message;
@@ -153,27 +228,13 @@ async function fail(target, error) {
   if (draft.later && error.code === 'VALIDATION_FAILED') draft.error = '這個時間已經過了，請返回後再按一次稍後提醒。';
   draft.conflict = null;
   if (STALE.includes(error.code)) {
-    try {
-      await read(target);
-      const latest = target.reminders.find(reminder => reminder.id === draft.id);
-      if (draft.kind === 'cancel' && !canCancel(latest)) target.draft = null;
-      // 結束待辦會連帶停用提醒並改變版本，服務因此先回版本衝突。真正的原因是待辦已結束，套用也不會成功。
-      else if (draft.kind !== 'cancel' && isClosed(target.task)) draft.error = PROBLEM.TASK_CLOSED;
-      else if (error.code === 'VERSION_CONFLICT') {
-        draft.version = latest.version;
-        draft.conflict = { theirs: latest, mine: draft.kind === 'cancel' ? '取消提醒' : moment(remindAt(draft)) };
-      }
-    } catch (problem) {
-      draft.error = problem.message;
-    }
+    draft.code = error.code;
+    await check(target, draft);
   }
   target.saving = false;
   if (target !== sheet) return;
-  render();
   if (!$('#reminders').open) $('#reminders').showModal();
-  if (target.draft) return;
-  toast(draft.error);
-  focusItem(draft.id);
+  settle(target, draft);
 }
 
 // 異動要送出的時間。
@@ -186,6 +247,7 @@ async function save(event) {
   event.preventDefault();
   const target = sheet;
   const { draft } = target;
+  if (draft.lost) return;
   const { kind, id, version: expectedVersion, attempt } = draft;
   target.saving = target.touched = $('#reminders-body').inert = true; // 鎖到重畫為止，途中的輸入才不會無聲消失
   event.submitter.textContent = '儲存中…';
@@ -203,7 +265,7 @@ async function save(event) {
   } catch {
     toast(`${ACTION[kind].done}，但讀不到最新內容。`, '重新讀取', refreshSheet);
   }
-  if (target === sheet) finish();
+  if (isCurrent(target, draft)) finish(); // 重讀途中可能已關閉畫面
   if (!$('#reminders').open) saved(); // 途中被返回鍵關閉時，清單是在寫入完成前更新的
 }
 
@@ -214,15 +276,20 @@ function form(draft) {
   const { conflict } = draft;
   const side = (label, value) => el('div', {}, el('dt', {}, label), el('dd', {}, value));
   return el('form', { class: 'change', onsubmit: save },
+    draft.id && !isListed(draft) && el('p', {}, `原定 ${draft.from} 的提醒`),
     conflict && el('div', { class: 'conflict', role: 'alert' }, el('h3', {}, draft.error),
       el('dl', {}, side('目前內容', `${moment(conflict.theirs.remindAt)}，${RESULT[conflict.theirs.status]}`), side('你送出的', conflict.mine))),
     draft.kind === 'snooze' ? el('p', {}, `改到 ${moment(draft.later)} 再提醒。`)
       : draft.kind === 'cancel' ? el('p', {}, '停止這個提醒。已經送出的通知無法收回。')
         : el('div', { class: 'pair' }, input('date', '提醒日期', 'date'), input('time', '提醒時間', 'time')),
     draft.error && !conflict && el('p', { class: 'error', role: 'alert' }, draft.error),
-    el('div', { class: 'actions' }, el('button', { type: 'button', class: 'second', onclick: back }, conflict ? '保留目前內容' : '返回'),
-      el('button', { type: 'submit', class: 'primary' }, conflict ? '仍要套用我的修改' : ACTION[draft.kind].submit)));
+    el('div', { class: 'actions' }, el('button', { type: 'button', class: 'second', onclick: back }, conflict ? '保留目前內容' : draft.lost ? '放棄' : '返回'),
+      draft.lost ? el('button', { type: 'button', class: 'primary', onclick: recheck }, '重新查詢')
+        : el('button', { type: 'submit', class: 'primary' }, conflict ? '仍要套用我的修改' : ACTION[draft.kind].submit)));
 }
+
+// 草稿可以放在所屬的那一筆下方。找不到最新內容，或背景更新後已不在這幾頁時，改放在列表上方，輸入才不會消失。
+const isListed = draft => !draft.lost && sheet.reminders.some(reminder => reminder.id === draft.id);
 
 // 一筆提醒可做的異動。改期與稍後提醒也適用於已有結果的提醒，取消只適用於還可能送出的。
 function actions(reminder) {
@@ -239,7 +306,7 @@ function row(reminder) {
     el('p', { class: 'when' }, el('b', {}, moment(reminder.remindAt)),
       el('span', { class: late || reminder.status === 'Unknown' || reminder.status === 'Missed' ? 'late' : null }, late ? '時間已過，還沒送出' : RESULT[reminder.status])),
     reminder.deliveries.length > 0 && el('ul', { class: 'deliveries' }, reminder.deliveries.map(delivery)),
-    sheet.draft?.id === reminder.id ? form(sheet.draft) : !sheet.draft && actions(reminder));
+    sheet.draft?.id === reminder.id && isListed(sheet.draft) ? form(sheet.draft) : !sheet.draft && actions(reminder));
 }
 
 // 依目前內容重畫，只換內容區。短訊息也放在這個對話框，一起換掉就看不到了。
@@ -254,11 +321,12 @@ function render() {
     el('div', { class: 'about' }, el('p', {}, el('b', {}, task.title)),
       el('p', { class: 'hint' }, '時間都是台北時間。已送出代表通知服務接受了，不代表手機已經顯示。'),
       !total && el('p', {}, '還沒有設定提醒。'),
-      draft?.kind === 'create' ? form(draft)
+      draft && !isListed(draft) ? form(draft)
         : isClosed(task) ? el('p', {}, `這筆${STATUS[task.status]}，要先改回待辦才能設定提醒。`)
           : !draft && el('button', { type: 'button', class: 'second', onclick: () => start('create', null) }, '新增提醒')),
     // 服務由舊到新分頁，還沒載入的一定是較晚的，因此放在最上方。
     ...[total > reminders.length && el('button', { type: 'button', class: 'more', onclick: more }, `載入其餘 ${total - reminders.length} 個較晚的提醒`),
       group('等待送出', waiting), group('先前的提醒', past)].filter(Boolean));
-  if (draft) $('#reminders form').querySelector('input, button').focus(); // 換掉內容後焦點會遺失
+  // 換掉內容後焦點會遺失。查不到時能做的只有再查一次
+  if (draft) $(draft.lost ? '#reminders form .primary' : '#reminders form :is(input, button)').focus();
 }

@@ -14,9 +14,10 @@ const LOST = ['OFFLINE', 'UNEXPECTED'];
 
 const dialog = $('#batch');
 let list;
-let menu = null; // 展開快捷操作的待辦。moving 為填寫專案的表單，重畫清單時沿用，輸入才不會遺失
+let menu = null; // 展開快捷操作的待辦。moving 為移專案的草稿，重畫清單時沿用它的表單，輸入才不會遺失
 let selected = null; // 選取中的待辦，以勾選當時的內容為準。null 代表不在選取模式
 let job = null; // 進行中的批次
+let session = 0; // 登出時遞增，用來辨識屬於前一個帳號的結果
 
 // 連接清單。data 取得資料，load 重新讀取，render 只重畫，settle 避免清單上移後誤觸下一筆。由入口提供，避免互相匯入。
 export function connectOrganizer(source) {
@@ -34,6 +35,7 @@ export function resetOrganizer() {
 // 登出時一併關閉批次畫面並清空內容，進行中的批次也就此作廢。
 export function closeOrganizer() {
   resetOrganizer();
+  session++;
   job = null;
   dialog.close();
   $('#batch-body').replaceChildren();
@@ -83,9 +85,13 @@ async function quick(task, send, describe) {
       toast(error.code === 'VERSION_CONFLICT' ? '這筆剛被改過，清單已更新。確認後再按一次。' : reason(error));
     }
   }
-  // 等待期間可能已在另一筆輸入，不可搶走焦點
+  if (isIdle(task.id)) focusCard(task.id, 'act');
+}
+
+// 焦點不在其他地方。等待結果的期間可能已在另一筆輸入，不可搶走焦點。
+function isIdle(id) {
   const active = document.activeElement;
-  if (active === document.body || active.closest(`#list [data-id="${task.id}"]`)) focusCard(task.id, 'act');
+  return active === document.body || active.closest(`#list [data-id="${id}"]`) !== null;
 }
 
 // 改期限並說明結果，以服務回傳的內容為準。
@@ -94,16 +100,96 @@ const postpone = (task, date) => quick(task, () => setDue(task, date), result =>
   return `期限改到 ${fullDate(dueDate ?? dueAt.slice(0, 10), list.data().today)}${dueAt ? ` ${dueAt.slice(11, 16)}` : ''}${task.dateHint ? '，時間原話已移除' : ''}${pastNote(result)}`;
 });
 
-// 填寫專案的表單。留空代表移出專案。
-function projectForm(task) {
+// 開始移專案。保留開啟時的待辦，清單在填寫期間更新也不換用新版本，別人的修改才不會被默默覆蓋。
+// latest 為衝突後讀到的最新內容，使用者看過差異再按一次，才以它的版本送出。
+function startMove(task) {
   const input = el('input', { id: 'quick-project', list: 'project-names', autocomplete: 'off', enterkeyhint: 'done', value: task.project });
-  return el('form', { class: 'quick', onsubmit: event => {
+  const draft = { saved: task, latest: null, error: '', input, node: el('form', { class: 'quick', onsubmit: event => {
     event.preventDefault();
-    const project = input.value.trim();
-    quick(menu.task, current => project ? update(current, { project }) : update(current, undefined, ['project']), () => project ? `已移到「${project}」` : '已移出專案');
-  } },
-  el('label', { for: 'quick-project' }, '專案'), input,
-  el('button', { type: 'submit' }, '移過去'), el('button', { type: 'button', onclick: () => { menu = null; list.render(); focusCard(task.id, 'act'); } }, '取消'));
+    move(draft);
+  } }) };
+  menu.moving = draft;
+  showMove(draft);
+  list.render();
+  input.focus();
+}
+
+// 依草稿目前的狀況重畫表單，輸入欄沿用同一個。
+function showMove(draft) {
+  const { saved, latest, error, input, node } = draft;
+  node.replaceChildren(...[
+    latest ? el('div', { class: 'conflict', role: 'alert' }, el('h3', { tabindex: -1 }, error),
+      differences({ saved: toForm(saved), mine: { project: input.value.trim() }, theirs: toForm(latest), today: list.data().today }))
+      : error && el('p', { class: 'error', role: 'alert' }, error),
+    el('label', { for: input.id }, '專案'), input,
+    el('button', { type: 'submit' }, latest ? '仍要套用我的修改' : '移過去'),
+    el('button', { type: 'button', onclick: () => cancelMove(draft) }, latest ? '保留目前內容' : '取消'),
+  ].filter(Boolean));
+}
+
+// 放棄草稿。先前沒收到回應時，服務可能已經寫入，因此重新讀取實際結果。
+function cancelMove({ saved, error }) {
+  menu = null;
+  list.render();
+  focusCard(saved.id, 'act');
+  if (error) list.load();
+}
+
+// 送出移專案，留空代表移出。失敗時保留草稿，相同內容再送會沿用原請求識別碼，不會重複修改。
+async function move(draft) {
+  const { saved, latest, input, node } = draft;
+  const current = session;
+  const project = input.value.trim();
+  const task = latest ?? saved;
+  node.inert = true;
+  try {
+    await (project ? update(task, { project }) : update(task, undefined, ['project']));
+  } catch (error) {
+    await failMove(draft, error, current);
+    return;
+  }
+  if (current !== session) return;
+  if (menu?.moving === draft) menu = null;
+  await list.load();
+  if (current !== session) return;
+  list.settle();
+  toast(project ? `已移到「${project}」` : '已移出專案');
+  if (isIdle(saved.id)) focusCard(saved.id, 'act');
+}
+
+// 保留草稿並說明原因。內容過時就讀取最新內容供比對，讀不到時維持原版本，再送仍會被擋下而不會覆蓋。
+// 其他失敗沿用原本比對的版本，再送才會是同一個請求。
+async function failMove(draft, error, current) {
+  const { saved, input, node } = draft;
+  draft.error = LOST.includes(error.code) ? `不確定有沒有改到。${error.message}` : reason(error);
+  if (error.code === 'VERSION_CONFLICT') {
+    draft.latest = null;
+    try {
+      draft.latest = (await api(`/api/tasks/${saved.id}`)).task;
+    } catch (problem) {
+      draft.error += `讀不到目前內容：${problem.message}`;
+    }
+  }
+  if (current !== session) return;
+  node.inert = false;
+  if (menu?.moving !== draft) { // 等待期間已離開這張清單，沒有地方可顯示草稿，改為更新清單以呈現實際結果
+    await list.load();
+    if (current === session) toast(`「${saved.title}」的專案：${draft.error}`);
+    return;
+  }
+  const idle = isIdle(saved.id);
+  showMove(draft);
+  list.render();
+  if (idle) (node.querySelector('h3') ?? input).focus();
+  if (draft.latest) await list.load(); // 清單也換成比對的內容
+}
+
+// 填寫中的待辦因重新整理而離開清單時，另外列在清單上方，草稿才不會無聲消失。須在清單重畫後呼叫。
+export function strayDraft() {
+  const draft = menu?.moving;
+  if (!draft || draft.node.isConnected) return [];
+  return [el('section', { class: 'stray', 'data-id': draft.saved.id }, el('h2', {}, draft.saved.title),
+    el('p', { class: 'hint' }, '這筆已不在目前的清單上，還沒送出的專案保留在這裡。'), draft.node)];
 }
 
 // 展開後的操作。已結束的待辦只能選取，要先重新開啟才能整理。
@@ -115,7 +201,7 @@ function actions(task) {
       button('明天', () => postpone(task, addDays(today, 1))),
       button('延一週', () => postpone(task, addDays(task.dueDate ?? task.dueAt?.slice(0, 10) ?? today, 7))),
       task.priority !== 'High' && button('設為重要', () => quick(task, current => update(current, { priority: 'High' }), () => '已設為重要')),
-      button('移專案', () => { menu.moving = projectForm(task); list.render(); $('#quick-project').focus(); }),
+      button('移專案', () => startMove(task)),
     ],
     button('選取多筆', () => { selected = new Map([[task.id, task]]); menu = null; list.render(); focusCard(task.id, 'pick'); }));
 }
@@ -123,7 +209,7 @@ function actions(task) {
 // 一筆待辦的快捷操作按鈕，展開時附上操作。清單更新後改用最新的版本，因為使用者看到的就是新內容。
 export function quickActions(task) {
   const open = menu?.task.id === task.id;
-  if (open) Object.assign(menu, { task, node: menu.moving ?? actions(task) });
+  if (open) Object.assign(menu, { task, node: menu.moving?.node ?? actions(task) });
   return [el('button', { type: 'button', class: 'act', 'aria-expanded': String(open), 'aria-label': `整理「${task.title}」`, onclick: () => {
     menu = open ? null : { task };
     list.render();

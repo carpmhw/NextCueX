@@ -529,4 +529,236 @@ public sealed partial class WorkspacePageTests
         await Expect(Sheet(page).GetByRole(AriaRole.Alert)).ToContainTextAsync(expected);
         Assert.Equal(1, (int)(await _app.Task(id))["version"]!);
     }
+
+    /// <summary>移專案的輸入欄。</summary>
+    static ILocator Project(IPage page, int id) => Card(page, id).GetByLabel("專案", new() { Exact = true });
+
+    /// <summary>移專案的錯誤或比對說明。</summary>
+    static ILocator Clash(IPage page, int id) => Card(page, id).GetByRole(AriaRole.Alert);
+
+    /// <summary>收集修改待辦的請求內容，格式為「版本 專案 請求識別碼」。</summary>
+    static List<string> Patches(IPage page)
+    {
+        var sent = new List<string>();
+        page.Request += (_, request) =>
+        {
+            if (request.Method == "PATCH" && JsonNode.Parse(request.PostData!) is { } body)
+                sent.Add($"{body["expectedVersion"]} {body["patch"]?["project"] ?? "移出"} {body["requestId"]}");
+        };
+        return sent;
+    }
+
+    /// <summary>在收件匣展開移專案並填入草稿，另一端再改掉專案，接著切回前景更新清單。</summary>
+    async Task<IPage> Draft(int id, string draft, string theirs, int width = 390)
+    {
+        var page = await Login(width);
+        await Tab(page, "收件匣").ClickAsync();
+        await Quick(page, id, "移專案");
+        await Project(page, id).FillAsync(draft);
+        await _app.Patch(id, 1, new { project = theirs });
+        await Return(page);
+        await Expect(Row(page, id)).ToContainTextAsync(theirs);
+        return page;
+    }
+
+    [Theory]
+    [InlineData("家庭", 320)]
+    [InlineData("", 390)]
+    public async Task 移專案填寫期間被改過_以開啟時的版本送出並列出雙方_確認後才套用(string draft, int width)
+    {
+        var id = await _app.Add("買燈泡", new { project = "雜務" });
+        var page = await Draft(id, draft, "採購", width);
+        var sent = Patches(page);
+        await Expect(Project(page, id)).ToHaveValueAsync(draft);
+        await Act(Card(page, id), "移過去").ClickAsync();
+        await Expect(Clash(page, id)).ToContainTextAsync("這筆剛被改過");
+        await Expect(Clash(page, id)).ToContainTextAsync("採購");
+        await Expect(Clash(page, id)).ToContainTextAsync(draft == "" ? "（空白）" : draft);
+        await Expect(Project(page, id)).ToHaveValueAsync(draft);
+        Assert.StartsWith($"1 {(draft == "" ? "移出" : draft)} ", Assert.Single(sent));
+        Assert.Equal("Normal 採購 Inbox 2", await Brief(id));
+        Assert.Equal(["chatgpt", "chatgpt"], (await _app.Events(id)).Select(e => (string)e!["client"]!));
+        Assert.True(await page.EvaluateAsync<bool>("document.documentElement.scrollWidth <= innerWidth"), "比對畫面需要橫向捲動");
+
+        await Act(Card(page, id), "仍要套用我的修改").ClickAsync();
+        await Expect(Toast(page)).ToHaveTextAsync(draft == "" ? "已移出專案" : "已移到「家庭」");
+        Assert.Equal(["1", "2"], sent.Select(s => s[..1]));
+        Assert.Equal(draft == "" ? "Normal Inbox 3" : "Normal 家庭 Inbox 3", await Brief(id));
+        Assert.Equal(3, (await _app.Events(id)).Count);
+        await Expect(Card(page, id).Locator(".quick")).ToHaveCountAsync(0);
+        Assert.Empty(_errors);
+    }
+
+    [Fact]
+    public async Task 移專案比對期間再次被改_再次提示且不自動送出_取消後保留對方內容()
+    {
+        var id = await _app.Add("買燈泡", new { project = "雜務" });
+        var page = await Draft(id, "家庭", "採購");
+        var sent = Patches(page);
+        await Act(Card(page, id), "移過去").ClickAsync();
+        await Expect(Clash(page, id)).ToContainTextAsync("採購");
+        await _app.Patch(id, 2, new { project = "倉庫" });
+        await Return(page);
+        await Expect(Row(page, id)).ToContainTextAsync("倉庫");
+        await Expect(Clash(page, id)).ToContainTextAsync("採購"); // 背景更新不會換掉正在比對的內容
+        await Act(Card(page, id), "仍要套用我的修改").ClickAsync();
+        await Expect(Clash(page, id)).ToContainTextAsync("倉庫");
+        await page.WaitForTimeoutAsync(200);
+        Assert.Equal(["1", "2"], sent.Select(s => s[..1]));
+        Assert.Equal("Normal 倉庫 Inbox 3", await Brief(id));
+        await Act(Card(page, id), "保留目前內容").ClickAsync();
+        await Expect(Card(page, id).Locator(".quick")).ToHaveCountAsync(0);
+        await Expect(Card(page, id).Locator(".act")).ToBeFocusedAsync();
+        Assert.Equal(3, (await _app.Events(id)).Count);
+    }
+
+    [Fact]
+    public async Task 移專案填寫期間移出目前篩選_草稿留在清單上方_比對後可套用()
+    {
+        var id = await _app.Add("買燈泡", new { project = "雜務" });
+        await _app.Add("其他", new { project = "雜務" });
+        var page = await Login(320);
+        await Tab(page, "收件匣").ClickAsync();
+        await Quick(page, id, "移專案");
+        await Project(page, id).FillAsync("家庭");
+        await _app.SetStatus(id, 1, "Todo");
+        await Return(page);
+        await Expect(page.Locator(".stray")).ToContainTextAsync("買燈泡");
+        await Expect(page.Locator(".stray")).ToContainTextAsync("已不在目前的清單上");
+        await Expect(Project(page, id)).ToHaveValueAsync("家庭");
+        await Expect(Project(page, id)).ToBeFocusedAsync();
+        Assert.True(await page.EvaluateAsync<bool>("document.documentElement.scrollWidth <= innerWidth"), "草稿需要橫向捲動");
+        await Act(Card(page, id), "移過去").ClickAsync();
+        await Expect(Clash(page, id)).ToContainTextAsync(new Regex("狀態.*待辦"));
+        await Act(Card(page, id), "仍要套用我的修改").ClickAsync();
+        await Expect(Toast(page)).ToHaveTextAsync("已移到「家庭」");
+        await Expect(page.Locator(".stray")).ToHaveCountAsync(0);
+        await Expect(page.Locator("#top h1")).ToBeFocusedAsync();
+        Assert.Equal("Normal 家庭 Todo 3", await Brief(id));
+        Assert.Empty(_errors);
+    }
+
+    [Fact]
+    public async Task 移專案沒收到回應_清單更新後再按一次只重送原請求()
+    {
+        var id = await _app.Add("買燈泡", new { project = "雜務" });
+        var page = await Login();
+        var sent = Patches(page);
+        await Tab(page, "收件匣").ClickAsync();
+        await Quick(page, id, "移專案");
+        await Project(page, id).FillAsync("家庭");
+        await Lose(page, $"**/api/tasks/{id}");
+        await Act(Card(page, id), "移過去").ClickAsync();
+        await Expect(Clash(page, id)).ToContainTextAsync("不確定有沒有改到");
+        await Return(page);
+        await Expect(Row(page, id)).ToContainTextAsync("家庭");
+        await Act(Card(page, id), "移過去").ClickAsync();
+        await Expect(Toast(page)).ToHaveTextAsync("已移到「家庭」");
+        Assert.Equal(2, sent.Count);
+        Assert.Equal(sent[0], sent[1]);
+        Assert.Equal(2, (await _app.Events(id)).Count);
+    }
+
+    [Theory]
+    [InlineData("遺失回應", "不確定有沒有改到")]
+    [InlineData("限流", "請求過於頻繁")]
+    public async Task 移專案比對後套用沒有成功_保留比對內容_再按一次只重送原請求(string cause, string message)
+    {
+        var id = await _app.Add("買燈泡", new { project = "雜務" });
+        var page = await Draft(id, "家庭", "採購");
+        var sent = Patches(page);
+        await Act(Card(page, id), "移過去").ClickAsync();
+        await Expect(Clash(page, id)).ToContainTextAsync("採購");
+        if (cause == "遺失回應")
+            await Lose(page, $"**/api/tasks/{id}");
+        else
+            await page.RouteAsync($"**/api/tasks/{id}", route => route.FulfillAsync(new()
+            {
+                Status = 429, ContentType = "application/json", Body = """{"code":"RATE_LIMITED","message":"請求過於頻繁，請於一分鐘後再試。"}""",
+            }), new() { Times = 1 });
+        await Act(Card(page, id), "仍要套用我的修改").ClickAsync();
+        await Expect(Clash(page, id)).ToContainTextAsync(message);
+        await Expect(Clash(page, id)).ToContainTextAsync("採購");
+        await Act(Card(page, id), "仍要套用我的修改").ClickAsync();
+        await Expect(Toast(page)).ToHaveTextAsync("已移到「家庭」");
+        Assert.Equal(["1", "2", "2"], sent.Select(s => s[..1]));
+        Assert.Equal(sent[1], sent[2]);
+        Assert.Equal("Normal 家庭 Inbox 3", await Brief(id));
+        Assert.Equal(3, (await _app.Events(id)).Count);
+        Assert.Empty(_errors);
+    }
+
+    [Fact]
+    public async Task 移專案送出後切換分頁且沒收到回應_說明原因並更新為實際結果()
+    {
+        var id = await _app.Add("買燈泡", new { project = "雜務", dueDate = "2026-12-22" });
+        var page = await Login();
+        await Tab(page, "收件匣").ClickAsync();
+        await Quick(page, id, "移專案");
+        await Project(page, id).FillAsync("家庭");
+        var release = new TaskCompletionSource();
+        await page.RouteAsync($"**/api/tasks/{id}", async route =>
+        {
+            await release.Task;
+            await Reach(route);
+            await route.AbortAsync();
+        }, new() { Times = 1 });
+        await Act(Card(page, id), "移過去").ClickAsync();
+        await page.RunAndWaitForResponseAsync(() => Tab(page, "今天").ClickAsync(), "**/api/summary");
+        await page.WaitForTimeoutAsync(300); // 先讓新分頁以舊內容畫完
+        await Expect(Row(page, id)).ToContainTextAsync("雜務");
+        release.SetResult();
+        await Expect(Toast(page)).ToContainTextAsync("「買燈泡」的專案：不確定有沒有改到");
+        await Expect(Row(page, id)).ToContainTextAsync("家庭");
+        Assert.Empty(_errors);
+    }
+
+    [Fact]
+    public async Task 移專案衝突後讀不到最新內容_保留草稿且不換用新版本()
+    {
+        var id = await _app.Add("買燈泡", new { project = "雜務" });
+        var page = await Draft(id, "家庭", "採購");
+        var sent = Patches(page);
+        await page.RouteAsync($"**/api/tasks/{id}", route => route.Request.Method == "GET" ? route.AbortAsync() : route.ContinueAsync());
+        await Act(Card(page, id), "移過去").ClickAsync();
+        await Expect(Clash(page, id)).ToContainTextAsync("讀不到目前內容");
+        await Expect(Act(Card(page, id), "仍要套用我的修改")).ToHaveCountAsync(0);
+        await page.UnrouteAllAsync();
+        await Act(Card(page, id), "移過去").ClickAsync();
+        await Expect(Clash(page, id)).ToContainTextAsync("採購");
+        Assert.Equal(["1", "1"], sent.Select(s => s[..1]));
+        Assert.Equal("Normal 採購 Inbox 2", await Brief(id));
+    }
+
+    [Fact]
+    public async Task 移專案送出後登出_較晚的結果不會出現在下一個帳號()
+    {
+        var id = await _app.Add("買燈泡", new { project = "雜務" });
+        var page = await Draft(id, "機密專案", "採購");
+        var (reached, release) = (new TaskCompletionSource(), new TaskCompletionSource());
+        await page.RouteAsync($"**/api/tasks/{id}", async route =>
+        {
+            var response = await Reach(route);
+            reached.SetResult();
+            await release.Task;
+            await route.FulfillAsync(new() { Response = response });
+        }, new() { Times = 1 });
+        await Act(Card(page, id), "移過去").ClickAsync();
+        await reached.Task;
+        await _app.Remove("phone");
+        await Return(page);
+        await Expect(page.GetByLabel("Token")).ToBeVisibleAsync();
+        await page.GetByLabel("Token").FillAsync(TestApp.Viewer.Token);
+        await Button(page, "登入").ClickAsync();
+        await Tab(page, "收件匣").ClickAsync();
+        await Expect(Row(page, id)).ToBeVisibleAsync();
+        var late = page.WaitForResponseAsync(r => r.Request.Method == "PATCH");
+        release.SetResult();
+        await late;
+        await page.WaitForTimeoutAsync(300);
+        Assert.DoesNotContain("機密專案", await page.ContentAsync());
+        await Expect(Card(page, id).Locator(".quick")).ToHaveCountAsync(0);
+        await Expect(Row(page, id)).ToBeVisibleAsync();
+        Assert.Empty(_errors);
+    }
 }

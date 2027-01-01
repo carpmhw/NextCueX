@@ -1,6 +1,6 @@
 import { api, setStatus } from './api.js';
 import { filterQuery, openStatuses } from './filter.js';
-import { isPicking, pickBox, quickActions, resetOrganizer, showPicked } from './organize.js';
+import { isPicking, pickBox, quickActions, resetOrganizer, showPicked, strayDraft } from './organize.js';
 import { openReminders } from './reminder-sheet.js';
 import { isComplete, moreReminders, nextReminders, refreshReminders, reminderError, upcoming } from './reminders.js';
 import { $, addDays, clientName, el, fullDate, isClosed, nearDate, reminderNote, toast, weekday } from './ui.js';
@@ -295,6 +295,7 @@ export function render() {
   const active = document.activeElement;
   const focused = active.closest('#list [data-id]');
   $('#list').replaceChildren(...VIEWS[view]().filter(Boolean));
+  $('#list').prepend(...strayDraft());
   fillReminders();
   showPicked();
   // 填寫中的表單會沿用，其餘元素都已換新，改到同一筆的相同位置。

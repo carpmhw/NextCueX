@@ -746,4 +746,266 @@ public sealed partial class WorkspacePageTests
         await Expect(page.GetByLabel("提醒時間")).ToBeFocusedAsync();
         await Expect(page.GetByLabel("提醒時間")).ToHaveValueAsync("12:00");
     }
+
+    /// <summary>建立 101 筆同一待辦的提醒，開啟第一頁的第一筆後，由另一端改到最晚，使它移到第二頁。</summary>
+    async Task<(IPage Page, int TaskId)> MovedAway(string action, int width = 390)
+    {
+        await Enable();
+        var id = await _app.Add("看診");
+        Fill(id, 101, "2026-12-23T00:00:00Z");
+        var page = await Login(width);
+        await OpenReminders(page, id);
+        await Act(Item(page, 1), action).ClickAsync();
+        if (action == "改期")
+            await Pick(page, "2026-12-24", "08:00");
+        await Change(1, 1, "2026-12-31T09:00:00+08:00");
+        return (page, id);
+    }
+
+    /// <summary>提醒的「時間 狀態 版本」，直接讀取資料庫。</summary>
+    string Stored(int id) => _app.Sql<string>($"SELECT RemindAtUtc || ' ' || Status || ' ' || Version FROM Reminders WHERE Id={id}");
+
+    /// <summary>目標以外的提醒都沒有被改過。</summary>
+    void OthersUntouched() => Assert.Equal(100, _app.Sql<int>("SELECT COUNT(*) FROM Reminders WHERE Id<>1 AND Version=1 AND Status='Pending'"));
+
+    /// <summary>以限流回應讀取提醒的第 number 頁，只有一次。</summary>
+    static Task Limit(IPage page, int number) => page.RouteAsync($"**/api/reminders?taskId=*page={number}", route => route.FulfillAsync(new()
+    {
+        Status = 429, ContentType = "application/json", Body = """{"code":"RATE_LIMITED","message":"請求過於頻繁，請於一分鐘後再試。"}""",
+    }), new() { Times = 1 });
+
+    [Theory]
+    [InlineData("改期", "12/24（四） 08:00", "2026-12-24T00:00:00Z Pending 3")]
+    [InlineData("稍後提醒", "12/23（三） 09:00", "2026-12-23T01:00:00Z Pending 3")]
+    [InlineData("取消提醒", "取消提醒", "2026-12-31T01:00:00Z Cancelled 3")]
+    public async Task 提醒被移到下一頁時_依編號找回並比對_確認後才寫入(string action, string mine, string stored)
+    {
+        var (page, _) = await MovedAway(action, 320);
+        var queries = Watch(page);
+        await Submit(page).ClickAsync();
+        await Expect(Problem(page)).ToContainTextAsync("這個提醒剛被改過");
+        await Expect(Problem(page)).ToContainTextAsync("12/31（四） 09:00，等待送出");
+        await Expect(Problem(page)).ToContainTextAsync(mine);
+        await Expect(Item(page, 1).Locator("form")).ToHaveCountAsync(1);
+        Assert.Equal(["1", "2"], queries.Where(q => q.Contains("taskId")).Select(q => q[^1..]));
+        Assert.True(await Dialog(page).EvaluateAsync<bool>("d => d.contains(document.activeElement) && document.activeElement.matches('form :is(input, button)')"), "焦點不在可操作的項目");
+        Assert.Equal("2026-12-31T01:00:00Z Pending 2", Stored(1));
+
+        await Button(page, "仍要套用我的修改").ClickAsync();
+        await Expect(Dialog(page).Locator("form")).ToHaveCountAsync(0);
+        Assert.Equal(stored, Stored(1));
+        OthersUntouched();
+        Assert.Empty(_errors);
+    }
+
+    [Fact]
+    public async Task 跨頁比對後保留目前內容_不寫入()
+    {
+        var (page, _) = await MovedAway("改期");
+        await Submit(page).ClickAsync();
+        await Button(page, "保留目前內容").ClickAsync();
+        await Expect(Dialog(page).Locator("form")).ToHaveCountAsync(0);
+        await Expect(Item(page, 1).Locator(".when")).ToContainTextAsync("12/31（四） 09:00");
+        Assert.Equal("2026-12-31T01:00:00Z Pending 2", Stored(1));
+        Assert.Empty(_errors);
+    }
+
+    [Theory]
+    [InlineData("限流", "請求過於頻繁")]
+    [InlineData("斷線", "連不到服務")]
+    [InlineData("查無", "找不到這個提醒")]
+    public async Task 無法定位提醒時停止取頁_保留草稿且不可送出_可重新查詢(string cause, string message)
+    {
+        var (page, _) = await MovedAway("改期", 320);
+        if (cause == "限流")
+            await Limit(page, 2);
+        else if (cause == "斷線")
+            await page.RouteAsync("**/api/reminders?taskId=*page=2", route => route.AbortAsync(), new() { Times = 1 });
+        else // 兩頁之間再次移動，目標恰好不在讀到的任何一頁
+            await page.RouteAsync("**/api/reminders?taskId=*page=2", async route =>
+            {
+                var body = JsonNode.Parse(await (await Reach(route)).TextAsync())!;
+                body["items"]!.AsArray().Clear();
+                await route.FulfillAsync(new() { ContentType = "application/json", Body = body.ToJsonString() });
+            }, new() { Times = 1 });
+        var queries = Watch(page);
+        await Submit(page).ClickAsync();
+        await Expect(Problem(page)).ToContainTextAsync(message);
+        await Expect(Dialog(page).Locator("form")).ToContainTextAsync("原定 12/23（三） 08:00 的提醒");
+        await Expect(page.GetByLabel("提醒日期")).ToHaveValueAsync("2026-12-24");
+        await Expect(page.GetByLabel("提醒時間")).ToHaveValueAsync("08:00");
+        await Expect(Submit(page)).ToHaveCountAsync(0);
+        await Expect(Button(page, "重新查詢")).ToBeFocusedAsync();
+        await page.WaitForTimeoutAsync(300);
+        Assert.Equal(2, queries.Count(q => q.Contains("taskId")));
+        Assert.True(await Dialog(page).EvaluateAsync<bool>("d => d.scrollWidth <= innerWidth"), "提醒畫面需要橫向捲動");
+        await page.GetByLabel("提醒時間").FillAsync("08:30"); // 仍可調整草稿，按 Enter 也不會送出
+        await page.GetByLabel("提醒時間").PressAsync("Enter");
+        Assert.Equal("2026-12-31T01:00:00Z Pending 2", Stored(1));
+
+        await Button(page, "重新查詢").ClickAsync();
+        await Expect(Problem(page)).ToContainTextAsync("12/31（四） 09:00");
+        await Expect(Problem(page)).ToContainTextAsync("12/24（四） 08:30");
+        await Button(page, "仍要套用我的修改").ClickAsync();
+        await Expect(Dialog(page).Locator("form")).ToHaveCountAsync(0);
+        Assert.Equal("2026-12-24T00:30:00Z Pending 3", Stored(1));
+        OthersUntouched();
+        Assert.Empty(_errors);
+    }
+
+    [Theory]
+    [InlineData("放棄")]
+    [InlineData("關閉")]
+    [InlineData("登出")]
+    public async Task 重新查詢途中離開_較晚的回應不再影響畫面也不繼續取頁(string leave)
+    {
+        var (page, _) = await MovedAway("改期");
+        await Limit(page, 1);
+        await Submit(page).ClickAsync();
+        await Expect(Button(page, "重新查詢")).ToBeVisibleAsync();
+        var release = await Hold(page, "**/api/reminders?taskId=*page=1");
+        var queries = Watch(page);
+        await Button(page, "重新查詢").ClickAsync();
+        await Expect(Dialog(page)).ToContainTextAsync("查詢中");
+        if (leave == "登出")
+        {
+            await _app.Remove("phone");
+            await Return(page);
+            await Expect(page.GetByLabel("Token")).ToBeVisibleAsync();
+        }
+        else
+            await Act(Dialog(page), leave).ClickAsync();
+        if (leave == "放棄")
+            await Expect(Dialog(page).Locator("form")).ToHaveCountAsync(0);
+        else
+            await Expect(Dialog(page)).ToBeHiddenAsync();
+        var late = page.WaitForResponseAsync("**/api/reminders?taskId=*page=1");
+        release();
+        await late;
+        await page.WaitForTimeoutAsync(300);
+        Assert.DoesNotContain(queries, q => q.Contains("taskId") && q.EndsWith("page=2"));
+        await Expect(Toast(page)).ToBeHiddenAsync();
+        if (leave == "放棄")
+            await Expect(Dialog(page).Locator("form")).ToHaveCountAsync(0);
+        else
+            await Expect(Dialog(page)).ToBeHiddenAsync();
+        Assert.Equal("2026-12-31T01:00:00Z Pending 2", Stored(1));
+        Assert.Empty(_errors);
+    }
+
+    [Theory]
+    [InlineData("Cancelled", "已取消")]
+    [InlineData("Sent", "已送出")]
+    public async Task 取消前提醒已移到下一頁且有結果_說明目前狀態並返回(string status, string text)
+    {
+        var (page, _) = await MovedAway("取消提醒");
+        _app.Execute($"UPDATE Reminders SET Status='{status}' WHERE Id=1");
+        await Submit(page).ClickAsync();
+        await Expect(page.GetByRole(AriaRole.Status)).ToContainTextAsync($"目前是「{text}」，沒有可以取消的通知");
+        await Expect(Dialog(page).Locator("form")).ToHaveCountAsync(0);
+        await Expect(Item(page, 1).Locator(".when")).ToContainTextAsync(text);
+        await Expect(Button(page, "新增提醒")).ToBeVisibleAsync();
+        Assert.Equal($"2026-12-31T01:00:00Z {status} 2", Stored(1));
+        Assert.Empty(_errors);
+    }
+
+    [Fact]
+    public async Task 提醒移到下一頁且待辦已結束_改期時說明原因並可返回()
+    {
+        var (page, id) = await MovedAway("改期");
+        await _app.SetStatus(id, 1, "Done");
+        var queries = Watch(page);
+        await Submit(page).ClickAsync();
+        await Expect(Problem(page)).ToContainTextAsync("這筆待辦已經結束");
+        await Expect(page.GetByLabel("提醒日期")).ToHaveValueAsync("2026-12-24");
+        Assert.DoesNotContain(queries, q => q.Contains("taskId") && q.EndsWith("page=2")); // 已知道原因，不必再找
+        await Act(Dialog(page), "返回").ClickAsync();
+        await Expect(Dialog(page)).ToContainTextAsync("要先改回待辦");
+        Assert.Empty(_errors);
+    }
+
+    [Fact]
+    public async Task 新增提醒時待辦已結束_不逐頁尋找()
+    {
+        await Enable();
+        var id = await _app.Add("看診");
+        Fill(id, 101, "2026-12-23T00:00:00Z");
+        var page = await Login();
+        await OpenReminders(page, id);
+        await Button(page, "新增提醒").ClickAsync();
+        await Pick(page, "2026-12-24", "08:00");
+        await _app.SetStatus(id, 1, "Done");
+        var queries = Watch(page);
+        await Submit(page).ClickAsync();
+        await Expect(Problem(page)).ToContainTextAsync("這筆待辦已經結束");
+        Assert.DoesNotContain(queries, q => q.Contains("taskId") && q.EndsWith("page=2"));
+        Assert.Empty(_errors);
+    }
+
+    [Fact]
+    public async Task 提醒儲存後_重新讀取完成前關閉_不出錯且結果已寫入()
+    {
+        await Enable();
+        var id = await _app.Add("看診");
+        Fill(id, 1, "2026-12-23T00:00:00Z");
+        var page = await Login();
+        await OpenReminders(page, id);
+        await Act(Item(page, 1), "改期").ClickAsync();
+        await Pick(page, "2026-12-24", "08:00");
+        var release = await Hold(page, "**/api/reminders?taskId=*");
+        await Submit(page).ClickAsync();
+        await Expect(Toast(page)).ToBeVisibleAsync();
+        await Act(Dialog(page), "關閉").ClickAsync();
+        await Expect(Dialog(page)).ToBeHiddenAsync();
+        var late = page.WaitForResponseAsync("**/api/reminders?taskId=*");
+        release();
+        await late;
+        await page.WaitForTimeoutAsync(300);
+        await Expect(Dialog(page)).ToBeHiddenAsync();
+        Assert.Equal("2026-12-24T00:00:00Z Pending 2", Stored(1));
+        Assert.Empty(_errors);
+    }
+
+    [Fact]
+    public async Task 查不到提醒時清空日期_先要求填寫才重新查詢()
+    {
+        var (page, _) = await MovedAway("改期");
+        await Limit(page, 2);
+        await Submit(page).ClickAsync();
+        await Expect(Button(page, "重新查詢")).ToBeFocusedAsync();
+        await page.GetByLabel("提醒日期").FillAsync("");
+        var queries = Watch(page);
+        await Button(page, "重新查詢").ClickAsync();
+        await Expect(page.GetByLabel("提醒日期")).ToBeFocusedAsync();
+        Assert.DoesNotContain(queries, q => q.Contains("taskId"));
+        await Pick(page, "2026-12-25", "08:00");
+        await Button(page, "重新查詢").ClickAsync();
+        await Expect(Problem(page)).ToContainTextAsync("12/25（五） 08:00");
+        Assert.Empty(_errors);
+    }
+
+    [Fact]
+    public async Task 填寫期間提醒已移出第一頁又沒收到回應_草稿仍在且重送不重複()
+    {
+        await Enable();
+        var id = await _app.Add("看診");
+        Fill(id, 101, "2026-12-23T00:00:00Z");
+        var page = await Login();
+        await OpenReminders(page, id);
+        await Act(Item(page, 1), "改期").ClickAsync();
+        await Pick(page, "2026-12-31", "08:00"); // 改完就會排到第二頁
+        await Lose(page, "**/api/reminders/1");
+        await Submit(page).ClickAsync();
+        await Expect(Problem(page)).ToContainTextAsync("連不到服務");
+        await page.RunAndWaitForResponseAsync(() => Return(page), "**/api/reminders?taskId=*"); // 背景更新後，這一頁已沒有它
+        await page.WaitForTimeoutAsync(200);
+        await page.RouteAsync("**/api/reminders/1", route => route.AbortAsync(), new() { Times = 1 });
+        await Submit(page).ClickAsync();
+        await Expect(Problem(page)).ToContainTextAsync("連不到服務");
+        await Expect(page.GetByLabel("提醒日期")).ToHaveValueAsync("2026-12-31");
+        await Submit(page).ClickAsync();
+        await Expect(Dialog(page).Locator("form")).ToHaveCountAsync(0);
+        Assert.Equal("2026-12-31T00:00:00Z Pending 2", Stored(1));
+        Assert.Empty(_errors);
+    }
 }
