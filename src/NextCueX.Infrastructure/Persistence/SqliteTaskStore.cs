@@ -51,6 +51,21 @@ public sealed class SqliteTaskStore(NextCueXDbContext db) : ITaskStore
         return (items, total);
     }
 
+    // 逾期條件須與 TodoTask.IsOverdueAt 一致：精確時刻要超過才算，日期型到達界線即算。
+    public async Task<(IReadOnlyList<TodoTask> Items, int Total)> ListViewAsync(
+        WorkspaceView view, DateTime nowUtc, DateOnly today, int page, int pageSize, CancellationToken ct)
+    {
+        var open = db.Tasks.AsNoTracking().Where(t => t.Status != TodoStatus.Done && t.Status != TodoStatus.Cancelled);
+        var tasks = view switch
+        {
+            WorkspaceView.Review => open.Where(t => t.ReviewDate <= today).OrderBy(t => t.ReviewDate),
+            WorkspaceView.Overdue => open.Where(t => t.DueAtUtc != null ? t.DueAtUtc < nowUtc : t.DueOrderUtc <= nowUtc).OrderBy(t => t.DueOrderUtc),
+            _ => open.OrderBy(t => t.Project == null).ThenBy(t => t.Project),
+        };
+        var total = await tasks.CountAsync(ct);
+        return (await tasks.ThenBy(t => t.Id).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct), total);
+    }
+
     // 專案與清單相同，須完全一致。
     public async Task<IReadOnlyList<TodoTask>> ListForReviewAsync(
         IReadOnlyList<TodoStatus> statuses, string? project, DateTime completedFromUtc, DateTime completedToUtc, CancellationToken ct) =>

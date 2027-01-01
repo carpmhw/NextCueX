@@ -12,6 +12,7 @@
 | `/api/changes` | GET | 一天內異動過的待辦，各列出最後一次的來源客戶端 |
 | `/api/summary` | GET | 摘要，可用 `date` 與 `range=day` 或 `week` |
 | `/api/review` | GET | [回顧](#回顧)，須提供 `rule`，可用 `project`、`page`、`pageSize` |
+| `/api/workspace/tasks` | GET | [手機頁的獨立清單](#手機頁的獨立清單)，須提供 `view`，可用 `page`、`pageSize` |
 | `/api/reminders` | GET | 查詢提醒，可用 `taskId`、`status`（可重複）、`from`、`to`、`page`、`pageSize` |
 | `/api/reminders` | POST | 新增提醒 |
 | `/api/reminders/{id}` | PATCH | 改期或取消提醒 |
@@ -45,6 +46,19 @@
 - `undetermined` 只在 `Waiting` 提供，是歷程不足而無法判斷的筆數。由 TODO.md 匯入的事項從匯入時起算，實際可能等得更久，因此匯入未滿 7 天時也列入這個筆數。
 - `notificationsEnabled` 只在 `DueWithoutReminder` 提供。為 `false` 時，已設定的提醒也不會送出。
 
+## 手機頁的獨立清單
+
+`/api/workspace/tasks` 每次列出一種檢視，只含未結束的待辦。摘要將每筆只歸入一組，這裡則各自查詢，因此等待中又逾期的事項會同時列入逾期與待回顧。MCP 不提供這個查詢。
+
+| `view` | 列出的事項 | 排序 |
+|---|---|---|
+| `review` | 回顧日在今天以前，含今天 | 回顧日 |
+| `overdue` | 已逾期，與各筆的 `isOverdue` 一致 | 期限 |
+| `projects` | 全部 | 專案名稱，沒有專案的排最後 |
+
+- 同值依編號排序。回應與 `/api/tasks` 相同，包含 `items`、`total`、`page`、`pageSize` 與 `serverToday`。
+- `pageSize` 預設 50，最多 100。`view` 或分頁無效時回 400 `VALIDATION_FAILED`。
+
 ## 呼叫範例
 
 `TOKEN` 見[快速開始](../README.md#快速開始)。請用測試資料，將範例編號與版本換成實際回傳值。
@@ -58,6 +72,7 @@ api http://127.0.0.1:5180/api/tasks/1/status -d '{"requestId":"demo-3","expected
 api -G http://127.0.0.1:5180/api/tasks --data-urlencode 'q=憑證'
 api 'http://127.0.0.1:5180/api/summary?range=week'
 api -G http://127.0.0.1:5180/api/review -d rule=Project --data-urlencode 'project=搬家'
+api 'http://127.0.0.1:5180/api/workspace/tasks?view=overdue'
 # 新增或改期須啟用通知，請指定未完成的待辦與未來時間
 api http://127.0.0.1:5180/api/reminders -d '{"requestId":"demo-4","taskId":2,"remindAt":"2099-01-01T08:00:00+08:00"}'
 # 停用或隔離通知時仍可取消

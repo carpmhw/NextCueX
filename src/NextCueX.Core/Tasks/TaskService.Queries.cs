@@ -56,6 +56,15 @@ public sealed partial class TaskService
         return new([.. items.Select(i => TaskView.From(i, now))], total, query.Page, query.PageSize, today, LocalTime.Weekday(today));
     }
 
+    // 依單一條件列出未結束的待辦，不受摘要每筆只歸一組的限制。篩選與顯示使用同一時刻，跨越界線時才不會互相矛盾。
+    public async Task<TaskPage> ListViewAsync(WorkspaceView view, int page, int pageSize, CancellationToken ct)
+    {
+        CheckPage(page, pageSize);
+        var (now, today) = LocalTime.Now(clock);
+        var (items, total) = await store.ListViewAsync(view, now, today, page, pageSize, ct);
+        return new([.. items.Select(i => TaskView.From(i, now))], total, page, pageSize, today, LocalTime.Weekday(today));
+    }
+
     // 清單與回顧共用的分頁界線。上限避免位移量溢位。
     static void CheckPage(int page, int pageSize)
     {

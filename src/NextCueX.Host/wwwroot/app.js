@@ -1,25 +1,32 @@
 import { api, onUnauthorized } from './js/api.js';
 import { connectList, edit, openSheet } from './js/editor.js';
+import { clearFilters, onFilter } from './js/filter.js';
+import { closeOrganizer, connectOrganizer } from './js/organize.js';
 import { closeReminders, onReminderSaved, refreshSheet } from './js/reminder-sheet.js';
 import { clearReminders, onReminders } from './js/reminders.js';
-import { currentView, go, listData, load, onOpen, retryReminders, showReminders } from './js/tasks.js';
+import { currentView, filterChanged, go, listData, load, onOpen, render, retryReminders, settle, showReminders } from './js/tasks.js';
 import { $ } from './js/ui.js';
 
 // 清除已失效的 token 並回到登入畫面。
 function showLogin() {
   localStorage.removeItem('token');
+  clearFilters();
   clearReminders();
   closeReminders();
+  closeOrganizer();
   $('#sheet').close();
+  $('#toast').hidePopover(); // 提示中的「復原」屬於前一個帳號
   $('#app').hidden = true;
   $('#login').hidden = false;
 }
 
 onUnauthorized(showLogin);
 onOpen(edit);
+onFilter(filterChanged);
 onReminders(showReminders);
 onReminderSaved(load);
 connectList({ data: listData, load });
+connectOrganizer({ data: listData, load, render, settle });
 
 $('#login').addEventListener('submit', async event => {
   event.preventDefault();

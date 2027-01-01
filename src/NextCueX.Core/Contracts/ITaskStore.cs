@@ -13,6 +13,10 @@ public interface ITaskStore
     /// <summary>依期限先後列出，無期限排最後，同序以編號排列。dueAtFrom 與 dueAtBefore 是日期區間對應的 UTC 界線。</summary>
     Task<(IReadOnlyList<TodoTask> Items, int Total)> SearchAsync(TaskQuery query, DateTime? dueAtFrom, DateTime? dueAtBefore, CancellationToken ct);
 
+    /// <summary>列出符合檢視的未結束待辦。依回顧日、期限界線或專案排列，同值以編號排列，沒有專案的排最後。</summary>
+    Task<(IReadOnlyList<TodoTask> Items, int Total)> ListViewAsync(
+        WorkspaceView view, DateTime nowUtc, DateOnly today, int page, int pageSize, CancellationToken ct);
+
     /// <summary>列出符合狀態與專案的待辦，依編號排列，供回顧規則逐筆判斷。已完成者只含指定期間內完成的，起訖時刻都包含。</summary>
     Task<IReadOnlyList<TodoTask>> ListForReviewAsync(
         IReadOnlyList<TodoStatus> statuses, string? project, DateTime completedFromUtc, DateTime completedToUtc, CancellationToken ct);

@@ -259,7 +259,7 @@ public sealed partial class WorkspacePageTests
         await At("2026-12-23T08:00:00+08:00");
         var page = await Login();
         await Tab(page, "搜尋").ClickAsync();
-        await page.GetByLabel("包含已完成").CheckAsync();
+        await FilterStatus(page).SelectOptionAsync("全部，含已結束");
         await Expect(Next(page, id)).ToBeHiddenAsync();
         await Row(page, id).ClickAsync();
         await Button(page, "提醒與投遞紀錄").ClickAsync();
@@ -289,12 +289,12 @@ public sealed partial class WorkspacePageTests
         var page = await Login();
         await Tab(page, "收件匣").ClickAsync();
         await Row(page, id).ClickAsync();
-        await page.GetByLabel("標題").FillAsync("看牙醫");
+        await Sheet(page).GetByLabel("標題").FillAsync("看牙醫");
         await Button(page, "提醒與投遞紀錄").ClickAsync();
         await Expect(Item(page, 1)).ToBeVisibleAsync();
         await page.Keyboard.PressAsync("Escape");
         await Expect(Dialog(page)).ToBeHiddenAsync();
-        await Expect(page.GetByLabel("標題")).ToHaveValueAsync("看牙醫");
+        await Expect(Sheet(page).GetByLabel("標題")).ToHaveValueAsync("看牙醫");
         await Button(page, "關閉").ClickAsync();
         await Button(page, "放棄修改").ClickAsync();
 
@@ -694,7 +694,7 @@ public sealed partial class WorkspacePageTests
         await Tab(page, "提醒").ClickAsync();
         await Shows(page, [1]);
         await Row(page, 1).ClickAsync();
-        await page.GetByLabel("狀態").SelectOptionAsync("Done");
+        await Sheet(page).GetByLabel("狀態").SelectOptionAsync("Done");
         await Save(page).ClickAsync();
         await Expect(page.Locator("#list")).ToContainTextAsync("沒有即將到來的提醒");
         await _app.SetStatus(id, 2, "Todo");

@@ -82,6 +82,9 @@ public sealed record TaskQuery(
 
 public enum SummaryRange { Day, Week }
 
+/// <summary>手機頁的獨立檢視，只含未結束的待辦。與摘要不同，同一筆可以同時出現在多個檢視。</summary>
+public enum WorkspaceView { Review, Overdue, Projects }
+
 /// <summary>回顧規則。每次只查一項，同一筆可由多項規則分別找到。</summary>
 public enum ReviewRule { Stale, Waiting, Inbox, Hints, NoDue, DueWithoutReminder, CompletedThisWeek, Project }
 

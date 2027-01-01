@@ -86,7 +86,7 @@ MCP 端點為 `http://127.0.0.1:5180/mcp`（Streamable HTTP），使用與 REST 
 
 - [後台](guides/admin.md)：透過內網 HTTPS 管理權限、通知與操作紀錄。
 - [手機提醒](guides/notifications.md)：透過 ntfy 接收 Android 提醒、早報與週報。已有 ntfy 請先[設定帳號與發送 Token](guides/notifications.md#使用獨立的-ntfy)。
-- [手機頁](guides/mobile-remote.md#手機頁)：在可信任的區域網路瀏覽與編輯待辦，並查看與調整提醒。
+- [手機頁](guides/mobile-remote.md#手機頁)：在可信任的區域網路瀏覽、篩選、編輯與批次整理待辦，並查看與調整提醒。
 - [遠端連線](guides/mobile-remote.md#遠端連線)：用 Cloudflare Access 與 Tunnel 連接 ChatGPT。
 
 ## 維運

@@ -23,6 +23,9 @@ export const clientName = (client, me) => client === me ? '這支手機' : CLIEN
 // 以 UTC 解讀純日期，避免手機時區讓星期差一天。
 export const weekday = date => '日一二三四五六'[new Date(date).getUTCDay()];
 
+// 往後推算日期，以 UTC 計算，不受手機時區的日光節約影響。
+export const addDays = (date, days) => new Date(Date.parse(date) + days * 864e5).toISOString().slice(0, 10);
+
 // 日期附上星期，非今年才寫年份。今天由呼叫端傳入，跨日後才不會沿用舊的日期。
 export function fullDate(date, today) {
   const [year, month, day] = date.split('-').map(Number);
@@ -37,6 +40,24 @@ export function nearDate(date, today) {
 
 // 將 UTC 時刻寫成台北時間。
 export const localTime = utc => new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(utc));
+
+// 指定時區在某個時刻的時差，格式為 +08:00。
+const offsetAt = (zone, at) =>
+  new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longOffset' }).formatToParts(at).find(part => part.type === 'timeZoneName').value.slice(3) || '+00:00';
+
+// 將當地日期與時刻加上時差，作為期限送出。夏令時間使該時刻不存在或出現兩次時，無法判斷要用哪一個，因此拋出說明而不猜測。
+// 前後一天的時差涵蓋當天可能的兩種，換算回來仍是同一個時差才成立。
+export function zonedTime(date, time, zone, today) {
+  const near = Date.parse(`${date}T${time}Z`);
+  const offsets = new Set([near - 864e5, near + 864e5].map(at => offsetAt(zone, at)));
+  const found = [...offsets].map(offset => `${date}T${time}${offset}`).filter(at => offsetAt(zone, Date.parse(at)) === at.slice(19));
+  if (found.length === 1) return found[0];
+  const clock = time.slice(0, 5);
+  throw new Error(`因為夏令時間，${zone} 的 ${fullDate(date, today)}${found.length ? ` ${clock} 會出現兩次` : `沒有 ${clock}`}，請另外指定時刻。`);
+}
+
+// 期限早於現在仍會寫入，但可能是選錯日期。
+export const pastNote = result => result.warnings.includes('DUE_IN_PAST') ? '，期限已經過了' : '';
 
 // 結束待辦會一併停用提醒，須告知使用者。
 export const reminderNote = result => result.cancelledReminders ? `，${result.cancelledReminders.length} 個提醒已停用` : '';

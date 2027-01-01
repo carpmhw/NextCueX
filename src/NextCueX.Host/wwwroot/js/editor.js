@@ -1,7 +1,7 @@
 import { api, setStatus, write } from './api.js';
-import { showDifferences } from './conflict.js';
+import { showDifferences, toForm } from './conflict.js';
 import { openReminders } from './reminder-sheet.js';
-import { $, FIELDS, PRIORITY, STATUS, clientName, el, fullDate, isClosed, localTime, reminderNote, toast } from './ui.js';
+import { $, FIELDS, PRIORITY, STATUS, clientName, el, fullDate, isClosed, localTime, pastNote, reminderNote, toast, zonedTime } from './ui.js';
 
 let list;
 
@@ -24,18 +24,6 @@ function describe(event, today) {
   });
   if (dueDate || dueAtUtc) parts.unshift(`期限 ${due('from')} → ${due('to')}`);
   return parts.length ? `修改 ${parts.join('、')}` : '修改';
-}
-
-// 將服務的內容轉成表單欄位。精確時間維持該筆待辦自己的時區。
-const toForm = task => ({
-  title: task.title, dueDate: task.dueDate ?? task.dueAt?.slice(0, 10) ?? '', dueTime: task.dueAt?.slice(11, 16) ?? '', reviewDate: task.reviewDate ?? '',
-  status: task.status, project: task.project ?? '', priority: task.priority, notes: task.notes ?? '',
-});
-
-// 求出指定時區在該日期的時差。日光節約切換當下可能差一小時，台北沒有這個情況。
-function offset(zone, date) {
-  const name = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longOffset' }).formatToParts(new Date(`${date}T12:00Z`)).find(part => part.type === 'timeZoneName').value;
-  return name.slice(3) || '+00:00';
 }
 
 // 同時取得內容與歷程，供編輯與衝突畫面使用。
@@ -65,7 +53,6 @@ export function openSheet(task, events = [], draft = {}) {
   const values = task ? toForm(task) : { title: '', dueDate: '', dueTime: '', reviewDate: '', status: 'Inbox', project: '', priority: 'Normal', notes: '' };
   // 新增時不能直接結束，已結束的事項只能先重開為待辦。
   const statuses = !task ? Object.keys(STATUS).filter(status => !isClosed({ status })) : isClosed(task) ? [task.status, 'Todo'] : Object.keys(STATUS);
-  const projects = new Set([...Object.values(data.groups).flat(), ...data.inbox.items].map(item => item.project).filter(Boolean));
 
   const field = (name, input, hint) => {
     input.id = name;
@@ -86,8 +73,7 @@ export function openSheet(task, events = [], draft = {}) {
     task && el('button', { type: 'button', class: 'second', onclick: () => openReminders(task.id) }, '提醒與投遞紀錄'),
     el('div', { class: 'pair' },
       field('status', el('select', {}, statuses.map(status => el('option', { value: status }, STATUS[status])))),
-      field('project', el('input', { list: 'projects', autocomplete: 'off' }))),
-    el('datalist', { id: 'projects' }, [...projects].map(name => el('option', { value: name }))),
+      field('project', el('input', { list: 'project-names', autocomplete: 'off' }))),
     el('fieldset', {}, el('legend', {}, FIELDS.priority), el('div', { class: 'choices' }, Object.entries(PRIORITY).map(([key, name]) =>
       el('label', { class: 'choice' }, el('input', { type: 'radio', name: 'priority', value: key }), name)))),
     field('notes', el('textarea')),
@@ -149,7 +135,7 @@ export function openSheet(task, events = [], draft = {}) {
   };
 
   // 將期限轉成 API 欄位。沒有時刻就只存日期，不自行補上。
-  const due = now => now.dueTime ? { dueAt: `${now.dueDate}T${now.dueTime}:00${offset(task?.timeZone ?? 'Asia/Taipei', now.dueDate)}` } : { dueDate: now.dueDate };
+  const due = now => now.dueTime ? { dueAt: zonedTime(now.dueDate, `${now.dueTime}:00`, task?.timeZone ?? 'Asia/Taipei', data.today) } : { dueDate: now.dueDate };
 
   // 選填欄位留空就不送出。
   async function create(now) {
@@ -256,6 +242,3 @@ export function openSheet(task, events = [], draft = {}) {
     toast(`狀態沒有套用，因為這筆${STATUS[task.status]}。${Object.keys(draft).length > 1 ? '其他修改已套用，確認後再儲存。' : ''}`);
   else if (Object.keys(draft).length) toast('已套用到最新內容，確認後再儲存');
 }
-
-// 期限早於現在仍會寫入，但可能是選錯日期。
-const pastNote = result => result.warnings.includes('DUE_IN_PAST') ? '，期限已經過了' : '';

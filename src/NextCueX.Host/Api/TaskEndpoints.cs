@@ -27,6 +27,16 @@ public static class TaskEndpoints
                 _ => throw TodoException.Invalid("range 須為 day 或 week。"),
             }, ct));
 
+        // 只供手機頁使用，MCP 不提供，AI 看到的內容才不會改變。
+        read.MapGet("/workspace/tasks", (TaskService tasks, CancellationToken ct, string? view, int page = 1, int pageSize = 50) =>
+            tasks.ListViewAsync(view switch
+            {
+                "review" => WorkspaceView.Review,
+                "overdue" => WorkspaceView.Overdue,
+                "projects" => WorkspaceView.Projects,
+                _ => throw TodoException.Invalid("view 須為 review、overdue 或 projects。"),
+            }, page, pageSize, ct));
+
         read.MapGet("/review", (TaskService tasks, CancellationToken ct, string? rule, string? project, int page = 1, int pageSize = 50) =>
             tasks.ReviewAsync(new(rule is null ? null : ParseName<ReviewRule>(rule, "rule"), project, page, pageSize), ct));
 

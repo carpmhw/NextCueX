@@ -31,11 +31,41 @@
 
 <div id="app" hidden>
   <header id="top"></header>
+  <nav id="views" aria-label="檢視" hidden>
+    <a href="#search">全部</a>
+    <a href="#week">未來七天</a>
+    <a href="#waiting">等待中</a>
+    <a href="#progress">進行中</a>
+    <a href="#done">已完成</a>
+    <a href="#projects">專案</a>
+  </nav>
+  <search id="filter" hidden>
+    <input id="filter-q" type="search" aria-label="搜尋標題、備註、專案" placeholder="標題、備註、專案" enterkeyhint="search" autocomplete="off">
+    <div class="pair">
+      <div><label for="filter-project">專案</label><input id="filter-project" list="project-names" autocomplete="off"></div>
+      <div><label for="filter-status">狀態</label><select id="filter-status"></select></div>
+    </div>
+    <ul id="saved" aria-label="常用篩選"></ul>
+    <details>
+      <summary>把目前條件存成常用篩選</summary>
+      <form>
+        <label for="filter-name">名稱</label>
+        <input id="filter-name" required maxlength="20" pattern=".*\S.*" autocomplete="off" enterkeyhint="done">
+        <button type="submit" class="second">儲存</button>
+      </form>
+    </details>
+  </search>
   <main id="list"></main>
   <div id="remind-error" aria-live="polite" hidden><span></span><button type="button">再查一次提醒</button></div>
   <div id="bar">
     <button type="button" id="add">新增</button>
-    <nav aria-label="清單">
+    <div id="picked" hidden>
+      <span role="status"></span>
+      <button type="button" data-change="status">改狀態</button>
+      <button type="button" data-change="due">改期限</button>
+      <button type="button" class="cancel">取消選取</button>
+    </div>
+    <nav id="tabs" aria-label="清單">
       <button type="button" data-view="today">今天<small></small></button>
       <button type="button" data-view="overdue">逾期<small class="late"></small></button>
       <button type="button" data-view="review">待回顧<small></small></button>
@@ -51,6 +81,12 @@
   <div class="sheet-head"><h1 id="reminders-title" tabindex="-1">提醒</h1><button type="button">關閉</button></div>
   <div id="reminders-body"></div>
 </dialog>
+<dialog id="batch" aria-labelledby="batch-title">
+  <div class="sheet-head"><h1 id="batch-title" tabindex="-1"></h1><button type="button">關閉</button></div>
+  <p id="batch-progress" role="status"></p>
+  <div id="batch-body"></div>
+</dialog>
+<datalist id="project-names"></datalist>
 <div id="toast" popover="manual" role="status"></div>
 <noscript>這個頁面需要啟用 JavaScript。</noscript>
 </body>
