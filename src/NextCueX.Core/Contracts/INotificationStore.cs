@@ -6,6 +6,15 @@ public interface INotificationStore
     Task<NotificationChannel> GetAsync(CancellationToken ct);
 }
 
+public interface ISummaryStore
+{
+    /// <summary>取得最新提交的摘要排程，從未儲存時為部署設定的內容。與通知設定相同，每次都讀取資料庫。</summary>
+    Task<SummarySettings> GetAsync(CancellationToken ct);
+
+    /// <summary>找出已建立過投遞的鍵，不論結果。</summary>
+    Task<IReadOnlySet<string>> FindKeysAsync(IReadOnlyList<string> keys, CancellationToken ct);
+}
+
 /// <summary>憑證的加解密。field 與 destination 綁入密文，換成其他欄位或主機時無法解開。</summary>
 public interface ICredentialProtector
 {
@@ -24,4 +33,7 @@ public interface INotificationTester
 
     /// <summary>發布一則固定內容的通知。</summary>
     Task<NotificationTestOutcome> PublishTestAsync(NotificationTarget target);
+
+    /// <summary>發布一則摘要範例，序號與正式投遞分開。</summary>
+    Task<NotificationTestOutcome> PublishSampleAsync(NotificationTarget target, string title, string message);
 }

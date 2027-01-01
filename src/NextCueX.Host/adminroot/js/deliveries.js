@@ -1,7 +1,7 @@
 import { api } from './api.js';
 import { busy, button, el, field, timeOf } from './ui.js';
 
-const KINDS = { Reminder: '提醒', Missed: '漏送通知', Daily: '早報', Weekly: '週報' };
+const KINDS = { Reminder: '提醒', Missed: '漏送通知', Daily: '早報', Weekly: '週報', Evening: '晚間回顧' };
 const STATUSES = { Sent: 'ntfy 已接受', Pending: '等待送出', Unknown: '結果未知', Stopped: '未送出' };
 const FAILURES = {
   Rejected: '驗證或授權遭拒', RateLimited: '請求過於頻繁', Connection: '連線失敗', Timeout: '逾時', Upstream: '伺服器回應錯誤', Unclear: '原因不明',
@@ -76,6 +76,7 @@ function row(item, paused) {
     item.lastAttemptAtUtc && ['最後嘗試 ', timeOf(item.lastAttemptAtUtc)],
     next.length > 0 && next,
     item.lastFailure && [`最近失敗：${FAILURES[item.lastFailure]}`],
+    item.skipReason === 'Empty' && [item.attempts ? '內容已空，停止重試' : '空報已略過'],
     !item.historyComplete && ['歷程不全'],
   ].filter(Boolean);
   return el('li', {}, el('details', {

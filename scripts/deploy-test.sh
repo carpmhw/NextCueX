@@ -165,7 +165,7 @@ NEXTCUEX_ADMIN_KEY='' refuses "只設定憑證而沒有私鑰" "NextCueX:Admin:K
 compose_admin up -d --wait
 same "改用自備憑證" "$(openssl x509 -in "$work/admin.crt" -noout -fingerprint -sha256 | sed 's/.*=//; s/://g' | tr A-F a-f)" "$(served)"
 same "HTTPS 可開啟登入頁" 200 "$(admin_code /admin/)"
-for file in theme.js app.js js/{api,ui,clients,notifications,deliveries,pages}.js app.css icon.svg icon-dark.svg; do same "提供後台 $file" 200 "$(admin_code "/admin/$file")"; done
+for file in theme.js app.js js/{api,ui,clients,notifications,summaries,deliveries,pages}.js app.css icon.svg icon-dark.svg; do same "提供後台 $file" 200 "$(admin_code "/admin/$file")"; done
 same "原埠沒有後台" "404 404" "$(for path in /admin/ /admin/api/session; do curl -s -o /dev/null -w '%{http_code} ' "http://127.0.0.1:5190$path"; done | xargs)"
 same "後台埠沒有待辦" 404 "$(admin_code /api/tasks -H "Authorization: Bearer $token")"
 same "後台埠不接受 HTTP" 000 "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5195/admin/ || true)"
@@ -226,6 +226,7 @@ git archive "$OLD_COMMIT" | docker build -q --build-arg VERSION=0.0.0 -t nextcue
 printf 'NextCueX__Clients__0__Name=deploy-test\nNextCueX__Clients__0__Token=%s\nNextCueX__Clients__0__Access=ReadWrite\n' "$token" > "$work/env.old"
 legacy_ntfy=tk_$(openssl rand -hex 12)
 printf 'NextCueX__Ntfy__Url=http://ntfy\nNextCueX__Ntfy__Topic=todo\nNextCueX__Ntfy__Token=%s\n' "$legacy_ntfy" >> "$work/env.old"
+echo 'NextCueX__Summary__Weekly=true' >> "$work/env.old"
 use $RESTORE 5191
 export NEXTCUEX_ENV_FILE="$work/env.old" NEXTCUEX_VERSION=0.0.0
 compose up -d --wait --no-build
@@ -318,9 +319,14 @@ same "後台儲存通知設定" "1 false true" "$(jq -r '"\(.version) \(.enabled
 same "唯寫帳號通過連線測試" Succeeded "$(admin /admin/api/notifications/connection-test -d '{"requestId":"c2","expectedVersion":1}' | jq -r .outcome)"
 same "停用時仍可傳送測試通知" Succeeded "$(admin /admin/api/notifications/test-message -d '{"requestId":"c3","expectedVersion":1}' | jq -r .outcome)"
 same "啟用通知" true "$(admin /admin/api/notifications -X PATCH -d '{"requestId":"c4","expectedVersion":1,"enabled":true}' | jq -r .enabled)"
+same "試送模擬摘要" Succeeded "$(admin /admin/api/summaries/test-message -d '{"requestId":"c5","expectedVersion":2,"kind":"Evening"}' | jq -r .outcome)"
+# 週報排在三天後，驗收期間不會到期
+later_date=$(TZ=Asia/Taipei date -d '+3 days' +%F) later=$(LC_ALL=C date -d "$later_date" +%A)
+same "儲存摘要排程" "1 $later" "$(admin /admin/api/summaries -X PATCH -d "{\"requestId\":\"c6\",\"expectedVersion\":0,\"weekly\":{\"enabled\":true,\"days\":[\"$later\"],\"time\":\"21:30\",\"skipEmpty\":true}}" | jq -r '"\(.version) \(.weekly.days[0])"')"
+same "預告下一次週報" "$(date -u -d "${later_date}T21:30:00+08:00" +%FT%TZ)" "$(admin /admin/api/summaries/next | jq -r '.items[] | select(.kind == "Weekly") | .nextAtUtc')"
 ntfy() { curl -s -m 10 "http://127.0.0.1:5193$1" "${@:2}"; }
 code() { ntfy "$1" -o /dev/null -w '%{http_code}' "${@:2}"; }
-messages() { ntfy '/todo/json?poll=1&since=all' -u "phone:$phone" | jq -r '"\(.title)|\(.message)|\(.sequence_id)"'; }
+messages() { ntfy '/todo/json?poll=1&since=all' -u "phone:$phone" | jq -r '"\(.title)|\(.message | gsub("\n"; " "))|\(.sequence_id)"'; }
 received() { messages | grep -v '|test-' || true; }
 # 建立數秒後到期的提醒
 remind() { api /api/reminders -d "{\"requestId\":\"$1\",\"taskId\":2,\"remindAt\":\"$(date -u -d "+$2 seconds" +%FT%TZ)\"}" | jq -r .reminder.id; }
@@ -331,6 +337,7 @@ same "密碼錯誤不可訂閱" 401 "$(code '/todo/json?poll=1' -u phone:wrong)"
 same "匿名不可發送" 403 "$(code /todo -d x)"
 same "手機帳號不可發送" 403 "$(code /todo -d x -u "phone:$phone")"
 same "手機帳號不可讀其他主題" 403 "$(code '/other/json?poll=1' -u "phone:$phone")"
+same "手機收到模擬摘要" 1 "$(messages | grep -c '^【測試】晚間回顧')"
 same "手機收到測試通知" 1 "$(messages | grep -c 'NextCueX 測試通知|這是由管理後台送出的測試。|test-')"
 refuses "重新執行不會默默更換既有憑證" "加上 --rotate" scripts/setup-notify.sh
 first=$(remind n1 3)
@@ -345,7 +352,9 @@ third=$(remind n3 5)
 save_logs
 compose stop app
 sleep 6
+echo 'NextCueX__Summary__Weekly=false' >> "$work/env"
 compose_notify up -d --wait
+same "重建後以後台的摘要排程為準" 1 "$(compose logs app | grep -c '摘要排程已改由後台管理')"
 until_state "$third" Sent 30 "停機期間到期的提醒重啟後補送"
 until_state "$second" Sent 90 "通知服務恢復後重試成功"
 same "沒有重複通知" "$(printf 'reminder-%s-v1\n' "$first" "$second" "$third")" "$(received | sed 's/.*|//' | sort)"

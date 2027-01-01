@@ -14,15 +14,15 @@ public static class LegacyNotifications
 
     // 驗證並加密尚未移轉的設定，沒有設定時為停用的空白內容，已完成移轉時回傳 null。
     // 不修改資料庫，讓啟動流程能在任何寫入之前就發現錯誤。錯誤訊息只提設定位置，不可帶入憑證。
-    public static NotificationChannel? Read(StoragePaths paths, IConfiguration configuration, ICredentialProtector protector, NotificationOptions options)
+    public static NotificationChannel? Read(StoragePaths paths, IConfiguration configuration, ICredentialProtector protector, Lazy<SummaryDefaults> summaries)
     {
         if (NotificationImport.IsCompleted(paths))
             return null;
         var channel = new NotificationChannel();
         if (!IsConfigured(configuration))
         {
-            return options.DailySummary || options.WeeklySummary
-                ? throw new InvalidOperationException("早報與週報需要先設定通知，拒絕啟動。請先移除 NextCueX:Summary 的設定，啟動後在後台完成通知設定，再加回。") : channel;
+            return summaries.Value is { Daily: false, Weekly: false } ? channel
+                : throw new InvalidOperationException("早報與週報需要先設定通知，拒絕啟動。請先移除 NextCueX:Summary 的設定，啟動後在後台完成「通知設定」，再到「摘要排程」開啟。");
         }
         var section = configuration.GetSection(Key);
         try

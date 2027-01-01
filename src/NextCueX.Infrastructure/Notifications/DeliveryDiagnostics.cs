@@ -27,7 +27,7 @@ public sealed record DeliveryStats(
 /// <summary>一筆投遞，只含可供管理員查看的欄位，不含提醒內容與原始錯誤。HistoryComplete 為 false 代表部分嘗試早於開始記錄歷程的時間。</summary>
 public sealed record DeliveryItem(
     int Id, DeliveryKind Kind, DateTime ScheduledAtUtc, DeliveryStatus Status, int Attempts, int Retries,
-    DateTime? LastAttemptAtUtc, DateTime? NextAttemptAtUtc, SendFailure? LastFailure, bool Failing, bool HistoryComplete);
+    DateTime? LastAttemptAtUtc, DateTime? NextAttemptAtUtc, SendFailure? LastFailure, bool Failing, bool HistoryComplete, SkipReason? SkipReason);
 
 public sealed record DeliveryPage(IReadOnlyList<DeliveryItem> Items, int Total, int Page, int PageSize);
 
@@ -69,7 +69,7 @@ public sealed class DeliveryDiagnostics(NextCueXDbContext db, NotificationOption
             }).ToListAsync(ct);
         return new([.. rows.Select(r => new DeliveryItem(r.Delivery.Id, r.Delivery.Kind, r.Delivery.ScheduledAtUtc, r.Delivery.Status, r.Delivery.Attempts,
             Math.Max(r.Delivery.Attempts - 1, 0), r.Delivery.LastAttemptAtUtc, r.Delivery.NextAttemptAtUtc, r.LastFailure,
-            r.Delivery.NextAttemptAtUtc is not null && r.Delivery.Attempts >= Delivery.FailingAttempts, r.Tracked == r.Delivery.Attempts))], total, page, PageSize);
+            r.Delivery.NextAttemptAtUtc is not null && r.Delivery.Attempts >= Delivery.FailingAttempts, r.Tracked == r.Delivery.Attempts, r.Delivery.SkipReason))], total, page, PageSize);
     }
 
     // 列出一筆投遞的每次嘗試。

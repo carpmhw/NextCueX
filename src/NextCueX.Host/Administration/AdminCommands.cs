@@ -214,7 +214,7 @@ public static class AdminCommands
         if (!NotificationImport.IsCompleted(paths))
         {
             output.WriteLine("這份備份沒有通知設定，解除隔離後會重新移入部署設定的 NextCueX:Ntfy，未設定則停用通知。");
-            output.WriteLine("沒有 NextCueX:Ntfy 卻開啟早報或週報時會拒絕啟動，請先移除 NextCueX:Summary，在後台完成通知設定後再加回。");
+            output.WriteLine("沒有 NextCueX:Ntfy 卻開啟早報或週報時會拒絕啟動，請先移除 NextCueX:Summary，在後台完成「通知設定」後，到「摘要排程」開啟。");
             return;
         }
         using var db = Database.Context(paths.Database);
@@ -225,6 +225,8 @@ public static class AdminCommands
         var pending = db.Reminders.Count(r => r.Status == ReminderStatus.Pending
             || (r.Status == ReminderStatus.Unknown && db.Deliveries.Any(d => d.ReminderId == r.Id && d.NextAttemptAtUtc != null)));
         output.WriteLine($"通知設定：{(channel.Enabled ? "啟用中" : "已停用")}，目的地 {channel.Url}，主題 {channel.Topic}，待送 {pending} 筆。");
+        if (!SqliteSummaryStore.IsSaved(paths))
+            output.WriteLine("這份備份沒有摘要排程，早報與週報會依部署設定的 NextCueX:Summary，未設定則關閉。需要時請在後台的「摘要排程」重新設定。");
         output.WriteLine("啟動前請還原對應的金鑰，並先以 NextCueX__NotificationIsolation=true 啟動核對，避免送出過時的提醒或沿用已撤銷的憑證。");
     }
 

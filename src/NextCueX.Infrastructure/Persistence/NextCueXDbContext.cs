@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
@@ -18,6 +19,7 @@ public sealed class NextCueXDbContext(DbContextOptions<NextCueXDbContext> option
     public DbSet<ClientSetup> ClientSetups => Set<ClientSetup>();
     public DbSet<NotificationChannel> NotificationSettings => Set<NotificationChannel>();
     public DbSet<NotificationSetup> NotificationSetups => Set<NotificationSetup>();
+    public DbSet<SummarySettings> SummarySettings => Set<SummarySettings>();
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
     public DbSet<AdminRequest> AdminRequests => Set<AdminRequest>();
     public DbSet<IdentityUser> AdminUsers => Set<IdentityUser>();
@@ -33,6 +35,8 @@ public sealed class NextCueXDbContext(DbContextOptions<NextCueXDbContext> option
         configuration.Properties<DeliveryStatus>().HaveConversion<string>();
         configuration.Properties<SendOutcome>().HaveConversion<string>();
         configuration.Properties<SendFailure>().HaveConversion<string>();
+        configuration.Properties<SkipReason>().HaveConversion<string>();
+        configuration.Properties<SummaryPlan>().HaveConversion<PlanConverter>();
         configuration.Properties<ClientAuth>().HaveConversion<string>();
         configuration.Properties<ClientAccess>().HaveConversion<string>();
         configuration.Properties<AuditAction>().HaveConversion<string>();
@@ -78,6 +82,7 @@ public sealed class NextCueXDbContext(DbContextOptions<NextCueXDbContext> option
         model.Entity<ClientSetup>().Property(s => s.Id).ValueGeneratedNever();
         model.Entity<NotificationChannel>().Property(c => c.Id).ValueGeneratedNever();
         model.Entity<NotificationSetup>().Property(s => s.Id).ValueGeneratedNever();
+        model.Entity<SummarySettings>().Property(s => s.Id).ValueGeneratedNever();
         model.Entity<AdminRequest>().HasKey(r => r.RequestId);
         // 只有一位以密碼登入的管理員，不建立用不到的信箱、電話與鎖定欄位。
         model.Entity<IdentityUser>(user =>
@@ -89,6 +94,10 @@ public sealed class NextCueXDbContext(DbContextOptions<NextCueXDbContext> option
             user.Ignore(u => u.LockoutEnd).Ignore(u => u.LockoutEnabled).Ignore(u => u.AccessFailedCount);
         });
     }
+
+    /// <summary>每種報別存成一欄 JSON，只會整份讀寫，不需要逐欄查詢。</summary>
+    sealed class PlanConverter() : ValueConverter<SummaryPlan, string>(
+        plan => JsonSerializer.Serialize(plan, TodoJson.Options), text => JsonSerializer.Deserialize<SummaryPlan>(text, TodoJson.Options)!);
 
     /// <summary>固定以帶 Z 的 ISO 8601 儲存。同長度的文字可直接排序，用其他工具開啟時也不會誤認時區。</summary>
     sealed class UtcConverter() : ValueConverter<DateTime, string>(

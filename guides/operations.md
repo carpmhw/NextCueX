@@ -43,7 +43,7 @@ scripts/copy-backups.sh 使用者@主機:目錄/
 |---|---|
 | `BACKUP_STALE` | 最近 48 小時沒有成功的備份 |
 | `BACKUP_COPY_STALE` | 曾啟用異機備份，但最近 48 小時沒有送達 |
-| `NOTIFICATION_FAILING` | 有手機通知連續三次未成功，仍在重試。可在後台的[投遞診斷](admin.md#4-追查手機通知)查看原因 |
+| `NOTIFICATION_FAILING` | 有手機通知連續三次未成功，仍在重試。可在後台的[投遞診斷](admin.md#5-追查手機通知)查看原因 |
 | `NOTIFICATION_ISOLATED` | 通知隔離已開啟，不會送出任何通知 |
 
 ## 還原演練
@@ -81,7 +81,7 @@ rm deploy/.env.restore-test
 1. 在 `deploy/.env` 加入 `NextCueX__NotificationIsolation=true`。
 2. 執行 `scripts/admin.sh restore <備份檔路徑> --replace`，核對列出的客戶端、通知目的地與待送數量。還原後服務會維持停止。
 
-   備份來自 0.8.0 或更早的版本，且 `deploy/.env` 已沒有 `NextCueX__Ntfy__*` 時，請一併移除 `NextCueX__Summary__*`，否則解除隔離後會拒絕啟動。在後台重新設定通知後再加回。
+   備份來自 0.8.0 或更早的版本，且 `deploy/.env` 已沒有 `NextCueX__Ntfy__*` 時，請一併移除 `NextCueX__Summary__*`，否則解除隔離後會拒絕啟動。在後台重新設定通知後，到「摘要排程」開啟。
 3. 如需重設密碼，依[管理員帳號](admin.md#管理員帳號)操作。
 4. 重建容器，沒有使用後台時省略 `-f deploy/compose.admin.yaml`。**不可使用 `start`**，它不會套用步驟 1 的設定，提醒可能立即送出：
 
@@ -92,7 +92,7 @@ rm deploy/.env.restore-test
    確認 `/api/status` 的 `warnings` 有 `NOTIFICATION_ISOLATED`，再到後台重新撤銷不應恢復的權限。
 5. 逐頁查詢 `/api/reminders?status=Pending&status=Unknown`，用[REST API](api.md#呼叫範例)取消已處理的提醒。隔離期間仍可查詢、取消，不能新增或改期。
 6. 換到其他主機時，匯入對應的[通知金鑰](notifications.md#通知金鑰)。
-7. 移除 `NextCueX__NotificationIsolation`，再執行一次步驟 4 的命令，並在後台確認目的地與測試。憑證在備份之後換過時，請換上目前的內容。
+7. 移除 `NextCueX__NotificationIsolation`，再執行一次步驟 4 的命令，並在後台確認目的地、「摘要排程」與測試。憑證在備份之後換過時，請換上目前的內容。
 8. 確認無誤後才恢復外部入口。
 
 `--replace` 會將換下的資料庫移到 `/data/replaced/`，不會刪除，可取出後依[還原演練](#還原演練)查看：
@@ -132,7 +132,7 @@ git pull
 | 0.7.1 或更早 | 另有 `NextCueX__Clients__*` | `NextCueX__CloudflareTeam` |
 
 1. 保留原設定再升級。服務會先備份再匯入一次，設定有誤時拒絕啟動。
-2. 確認各客戶端可用；有通知設定時，在後台測試連線並匯出[通知金鑰](notifications.md#通知金鑰)。
+2. 確認各客戶端可用；有通知設定時，在後台測試連線並匯出[通知金鑰](notifications.md#通知金鑰)。`NextCueX__Summary__*` 在後台儲存過「摘要排程」之後才可移除。
 3. 刪除已移入的設定，重建容器後再確認一次。
 
 升級時沒有 `NextCueX__Ntfy__*` 會視為停用通知，之後須由後台設定。

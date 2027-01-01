@@ -59,7 +59,7 @@ public sealed class ReminderService(ITaskStore store, NotificationState notifica
             [.. hints.Select(t => new UnscheduledHint(t.Id, t.Title, t.RemindHint!, t.RemindHintRecordedOn))], today, LocalTime.Weekday(today));
     }
 
-    // 列出最近 100 筆投遞紀錄，包含早報、週報與漏送通知。日期以排定時間計算。
+    // 列出最近 100 筆投遞紀錄，包含各種摘要與漏送通知。日期以排定時間計算。
     public async Task<IReadOnlyList<DeliveryView>> ListDeliveriesAsync(
         IReadOnlyList<DeliveryStatus>? statuses, DateOnly? from, DateOnly? to, CancellationToken ct)
     {

@@ -69,6 +69,13 @@ public static class AdminEndpoints
             TestAsync(context, attempts, AuditAction.TestNotificationConnection, () => notifications.TestConnectionAsync(body, ct)));
         admin.MapPost("/notifications/test-message", (TestNotifications body, HttpContext context, AdminAttempts attempts, NotificationService notifications, CancellationToken ct) =>
             TestAsync(context, attempts, AuditAction.SendTestNotification, () => notifications.SendTestAsync(body, ct)));
+        admin.MapGet("/summaries", (NotificationService notifications, CancellationToken ct) => notifications.GetSummariesAsync(ct));
+        admin.MapPatch("/summaries", (UpdateSummaries body, NotificationService notifications, CancellationToken ct) => notifications.UpdateSummariesAsync(body, ct));
+        admin.MapGet("/summaries/next", (SummarySchedule schedule, TimeProvider clock, CancellationToken ct) => schedule.GetNextSummariesAsync(LocalTime.Now(clock).Utc, ct));
+        admin.MapGet("/summaries/{kind}/preview", (string kind, NotificationService notifications, CancellationToken ct) =>
+            notifications.PreviewSummaryAsync(TaskEndpoints.ParseName<DeliveryKind>(kind, "kind"), ct));
+        admin.MapPost("/summaries/test-message", (TestSummary body, HttpContext context, AdminAttempts attempts, NotificationService notifications, CancellationToken ct) =>
+            TestAsync(context, attempts, AuditAction.SendTestSummary, () => notifications.SendSummaryTestAsync(body, ct)));
         admin.MapGet("/deliveries", ([AsParameters] DeliveryQuery query, DeliveryDiagnostics deliveries, TimeProvider clock, CancellationToken ct) =>
             deliveries.ListAsync(query.ToFilter(LocalTime.Now(clock).Today), query.Page, ct));
         admin.MapGet("/deliveries/stats", ([AsParameters] DeliveryQuery query, DeliveryDiagnostics deliveries, TimeProvider clock, CancellationToken ct) =>

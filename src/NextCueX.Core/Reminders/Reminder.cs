@@ -6,10 +6,13 @@ namespace NextCueX.Core;
 /// </summary>
 public enum ReminderStatus { Pending, Sent, Unknown, Missed, Cancelled }
 
-public enum DeliveryKind { Reminder, Missed, Daily, Weekly }
+public enum DeliveryKind { Reminder, Missed, Daily, Weekly, Evening }
 
 /// <summary>Stopped 代表確定沒有送出，且不再嘗試。</summary>
 public enum DeliveryStatus { Pending, Sent, Unknown, Stopped }
+
+/// <summary>主動不送出的原因。Empty 為沒有任何事項，且使用者選擇略過空報。</summary>
+public enum SkipReason { Empty }
 
 /// <summary>單次提醒。時間與待辦期限各自獨立，修改其中一個不影響另一個。</summary>
 public sealed class Reminder
@@ -77,6 +80,9 @@ public sealed class Delivery
 
     public string? LastError { get; private set; }
 
+    /// <summary>因使用者的偏好而停止。狀態仍依實際嘗試判斷，曾經結果未知時不會改稱沒有送出。</summary>
+    public SkipReason? SkipReason { get; private set; }
+
     // 送出前先標示為結果未知並排好重試，並回傳這次嘗試的紀錄。送出途中程式中斷時，留下的紀錄才會如實，且重啟後會再試。
     public DeliveryAttempt Begin(DateTime nowUtc)
     {
@@ -102,5 +108,12 @@ public sealed class Delivery
         NextAttemptAtUtc = null;
         if (Status == DeliveryStatus.Pending)
             Status = DeliveryStatus.Stopped;
+    }
+
+    // 依偏好不送出，並記下原因。紀錄保留，同一期別才不會再建立。
+    public void Skip(SkipReason reason)
+    {
+        SkipReason = reason;
+        Stop();
     }
 }

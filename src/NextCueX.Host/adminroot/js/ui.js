@@ -18,6 +18,13 @@ export const button = (text, onclick, props = {}) => el('button', { type: 'butto
 // 顯示操作結果。元素固定存在，螢幕報讀才會讀出變化。
 export const notify = text => { $('#status').textContent = text; };
 
+// 重新讀取後說明結果。原本的按鈕已重繪，因此將焦點移回表單。
+export async function reload(refresh, message) {
+  await refresh();
+  notify(message);
+  $('#page [type=submit]')?.focus();
+}
+
 const modal = $('#modal');
 // 以 Esc 關閉時也移除內容。事件會延後觸發，此時可能已開啟下一個，不可清掉它的內容。
 modal.addEventListener('close', () => { if (!modal.open) modal.replaceChildren(); });

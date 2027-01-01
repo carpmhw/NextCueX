@@ -1,5 +1,5 @@
 import { api, write } from './api.js';
-import { $, ask, busy, button, close, el, field, flag, notify } from './ui.js';
+import { ask, busy, button, close, el, field, flag, reload } from './ui.js';
 
 const FIELD_ERRORS = {
   NOTIFY_URL_INVALID: ['url', '請填寫 http 或 https 的根網址，不含帳號密碼、路徑與查詢。http 只能連到內網，啟用 Cloudflare Access 時須使用 https。'],
@@ -21,7 +21,8 @@ const CONNECTION = {
   Anonymous: '已連到 ntfy，但被視為未登入，請核對 Token。',
   Unknown: '無法確認。回應逾時，或內容不是 ntfy 的帳號資訊。',
 };
-const MESSAGE = {
+// 發布測試內容的結果，摘要的試送也使用。
+export const MESSAGE = {
   ...COMMON,
   Succeeded: 'ntfy 已接受測試通知。這不代表手機已收到，請查看手機。',
   Unknown: '結果未知，通知可能已經送出。請先查看手機，再決定是否重新傳送。',
@@ -138,11 +139,4 @@ function tests(view, changed, refresh) {
   return el('section', { class: 'panel pad' }, el('h2', {}, '測試已儲存的設定'),
     el('p', {}, '測試連線只核對伺服器與帳號，不會發布訊息。通知停用時也可以測試。'),
     el('div', { class: 'actions' }, connection, message), result, error);
-}
-
-// 重新讀取後說明結果。原本的按鈕已重繪，因此將焦點移回表單。
-async function reload(refresh, message) {
-  await refresh();
-  notify(message);
-  $('#page [type=submit]')?.focus();
 }

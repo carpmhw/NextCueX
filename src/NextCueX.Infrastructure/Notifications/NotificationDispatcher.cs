@@ -10,16 +10,11 @@ namespace NextCueX.Infrastructure;
 /// 同一時間只可有一個執行個體，由背景排程依序呼叫。
 /// </summary>
 public sealed class NotificationDispatcher(
-    NextCueXDbContext db, TaskService tasks, NtfyNotifier notifier, ICredentialProtector protector, NotificationOptions options, TimeProvider clock, ILogger<NotificationDispatcher> logger)
+    NextCueXDbContext db, TaskService tasks, NtfyNotifier notifier, ICredentialProtector protector, ISummaryStore summaries, SummarySchedule schedule,
+    NotificationOptions options, TimeProvider clock, ILogger<NotificationDispatcher> logger)
 {
     /// <summary>提醒在這段時間內補送，更早的只列入漏送通知。</summary>
     static readonly TimeSpan CatchUp = TimeSpan.FromHours(24);
-
-    /// <summary>早報與週報錯過這段時間就略過，避免下午才收到早報。</summary>
-    static readonly TimeSpan SummaryWindow = TimeSpan.FromHours(4);
-
-    static readonly TimeOnly DailyAt = new(8, 0);
-    static readonly TimeOnly WeeklyAt = new(20, 0);
 
     // 執行一輪：先排定，再逐一送出。停用或隔離期間完全不處理，既有的提醒與投遞原樣保留，恢復後依補送規則處理。
     public async Task RunAsync(CancellationToken ct)
@@ -46,7 +41,7 @@ public sealed class NotificationDispatcher(
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         if (!(await ReadChannelAsync(ct)).Enabled)
             return false;
-        var (now, today) = LocalTime.Now(clock);
+        var (now, _) = LocalTime.Now(clock);
         var cutoff = now - CatchUp;
 
         var due = await db.Reminders.Where(r => r.Status == ReminderStatus.Pending && r.RemindAtUtc <= now
@@ -75,10 +70,15 @@ public sealed class NotificationDispatcher(
                 reminder.Miss(notice.Id);
         }
 
-        if (options.DailySummary)
-            await PlanSummaryAsync(DeliveryKind.Daily, today, DailyAt, now, ct);
-        if (options.WeeklySummary && today.DayOfWeek == DayOfWeek.Sunday)
-            await PlanSummaryAsync(DeliveryKind.Weekly, today, WeeklyAt, now, ct);
+        var settings = await summaries.GetAsync(ct);
+        foreach (var kind in SummarySettings.Kinds)
+        {
+            var (open, _) = await schedule.ListAsync(kind, settings.PlanOf(kind), now, until: now, ct);
+            db.Deliveries.AddRange(open.Select(slot => new Delivery
+            {
+                Key = SummarySchedule.KeyOf(kind, slot.Day), Kind = kind, ScheduledAtUtc = slot.AtUtc, NextAttemptAtUtc = now,
+            }));
+        }
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         return true;
@@ -86,15 +86,6 @@ public sealed class NotificationDispatcher(
 
     // 讀取最新提交的通知設定。須在交易內呼叫，開關、目的地與憑證才會是同一個版本。
     Task<NotificationChannel> ReadChannelAsync(CancellationToken ct) => db.NotificationSettings.AsNoTracking().SingleAsync(ct);
-
-    // 在時段內且當天尚未排定時，新增一次摘要。
-    async Task PlanSummaryAsync(DeliveryKind kind, DateOnly today, TimeOnly time, DateTime now, CancellationToken ct)
-    {
-        var at = TimeZoneInfo.ConvertTimeToUtc(today.ToDateTime(time), LocalTime.Default);
-        var key = $"{kind.ToString().ToLowerInvariant()}-{today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}";
-        if (now >= at && now < at + SummaryWindow && !await db.Deliveries.AnyAsync(d => d.Key == key, ct))
-            db.Deliveries.Add(new() { Key = key, Kind = kind, ScheduledAtUtc = at, NextAttemptAtUtc = now });
-    }
 
     // 送出一筆。連線期間不持有資料庫交易，使用者的操作才不會被通知服務拖住。
     // 開始前重新讀取設定，已停用時不領取並回傳 false；開始後的變更不影響這一筆的結算。
@@ -170,7 +161,7 @@ public sealed class NotificationDispatcher(
         return (delivery, delivery.ReminderId is { } reminderId ? await db.Reminders.SingleAsync(r => r.Id == reminderId, ct) : null);
     }
 
-    // 以目前的資料產生內容，預設只含標題。回傳 null 代表已不需要送出。
+    // 以目前的資料產生內容，預設只含標題。回傳 null 代表已不需要送出，依偏好略過時另外標明原因。
     async Task<(string Title, string Message)?> ComposeAsync(Delivery delivery, Reminder? reminder, DateTime now, CancellationToken ct)
     {
         switch (delivery.Kind)
@@ -190,35 +181,27 @@ public sealed class NotificationDispatcher(
                         (r, t) => new { r.RemindAtUtc, r.Id, t.Title })
                     .OrderBy(r => r.RemindAtUtc).ThenBy(r => r.Id).ToListAsync(ct);
                 return missed.Count == 0 ? null
-                    : ($"漏送的提醒 {missed.Count} 筆", Lines(missed.Select(r => $"{Local(r.RemindAtUtc)} {r.Title}"), 20));
+                    : ($"漏送的提醒 {missed.Count} 筆", SummaryMessage.Lines([.. missed.Select(r => $"{Local(r.RemindAtUtc)} {r.Title}")], 20));
 
             default:
-                if (now >= delivery.ScheduledAtUtc + SummaryWindow)
+                // 後台關閉時已停止待重試的投遞，這裡另外處理送出前才關閉，以及部署設定的舊開關
+                var plan = (await summaries.GetAsync(ct)).PlanOf(delivery.Kind);
+                if (!plan.Enabled || now >= delivery.ScheduledAtUtc + SummarySchedule.Window)
                     return null;
-                var day = LocalTime.DateIn(delivery.ScheduledAtUtc, LocalTime.Default);
-                var weekly = delivery.Kind == DeliveryKind.Weekly;
-                // 週報在週日晚上送出，內容為接下來的週一至週日
-                var summary = await tasks.SummarizeAsync(weekly ? day.AddDays(1) : day, weekly ? SummaryRange.Week : SummaryRange.Day, ct);
-                var groups = summary.Groups.Where(g => g.Count > 0)
-                    .Select(g => $"【{g.Label}】{g.Count} 筆\n{Lines(g.Items.Select(t => t.Title), 5)}").ToArray();
-                return (weekly ? $"週報 {Day(summary.From)}–{Day(summary.To)}" : $"早報 {Day(day)} {LocalTime.Weekday(day)}",
-                    groups.Length == 0 ? "目前沒有待處理的事項" : string.Join('\n', groups));
+                var summary = await tasks.SummarizeForAsync(delivery.Kind, LocalTime.DateIn(delivery.ScheduledAtUtc, LocalTime.Default), ct);
+                var groups = summary.Groups.Where(g => g.Count > 0).Select(g => (g.Label, (IReadOnlyList<string>)[.. g.Items.Select(t => t.Title)])).ToArray();
+                if (groups.Length == 0 && plan.SkipEmpty)
+                {
+                    delivery.Skip(SkipReason.Empty);
+                    return null;
+                }
+                return SummaryMessage.Compose(delivery.Kind, summary.From, summary.To, groups);
         }
-    }
-
-    // 逐行列出，超過上限時只說明剩餘筆數。
-    static string Lines(IEnumerable<string> items, int limit)
-    {
-        var all = items.ToArray();
-        return string.Join('\n', all.Take(limit).Select(item => $"・{item}")) + (all.Length > limit ? $"\n…另有 {all.Length - limit} 筆" : "");
     }
 
     // 同一提醒改期後版本不同，因此會得到新的投遞鍵。
     static string KeyOf(Reminder reminder) => $"reminder-{reminder.Id}-v{reminder.Version}";
 
-    // 通知中的日期不含年份，方便在手機上閱讀。
-    static string Day(DateOnly date) => date.ToString("M/d", CultureInfo.InvariantCulture);
-
-    // 通知中的時間一律為服務時區。
+    // 通知中的時間一律為服務時區，日期不含年份，方便在手機上閱讀。
     static string Local(DateTime utc) => TimeZoneInfo.ConvertTimeFromUtc(utc, LocalTime.Default).ToString("M/d HH:mm", CultureInfo.InvariantCulture);
 }

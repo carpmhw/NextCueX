@@ -48,9 +48,14 @@ var (paths, clock) = (app.Services.GetRequiredService<StoragePaths>(), app.Servi
 portal?.LogCertificate(app.Logger);
 var team = app.Services.GetRequiredService<CloudflareTeam>(); // 設定有誤時，在建立資料庫與開始監聽前就停止
 var isolated = app.Services.GetRequiredService<NotificationOptions>().Isolated;
+// 舊開關只在後台尚未儲存過摘要排程時使用，此時內容有誤也要在任何寫入之前就停止。
+var summaries = app.Services.GetRequiredService<Lazy<SummaryDefaults>>();
+var summariesSaved = SqliteSummaryStore.IsSaved(paths);
+if (!summariesSaved)
+    _ = summaries.Value;
 var protector = app.Services.GetRequiredService<ICredentialProtector>();
 // 隔離時不讀取通知設定、不解密，也不標記完成，日後解除時才會照常移轉。
-var channel = isolated ? null : LegacyNotifications.Read(paths, app.Configuration, protector, app.Services.GetRequiredService<NotificationOptions>());
+var channel = isolated ? null : LegacyNotifications.Read(paths, app.Configuration, protector, summaries);
 var imported = LegacyClients.Import(paths, clock, app.Configuration, allowEmpty: portal is not null);
 if (imported > 0)
     app.Logger.LogInformation("已將 {Count} 個 Client 匯入資料庫，之後以資料庫為準，請從部署設定移除 NextCueX:Clients", imported);
@@ -64,6 +69,8 @@ else if (channel?.Url is not null)
     app.Logger.LogInformation("已將通知設定移入資料庫，之後以資料庫為準，請從部署設定移除 NextCueX:Ntfy");
 else if (LegacyNotifications.IsConfigured(app.Configuration))
     app.Logger.LogWarning("部署設定仍有 NextCueX:Ntfy，但已不再使用，修改不會生效，請移除");
+if (summariesSaved && Notifications.HasSummarySwitches(app.Configuration))
+    app.Logger.LogWarning("部署設定仍有 NextCueX:Summary，但摘要排程已改由後台管理，修改不會生效，請移除");
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<NextCueXDbContext>();

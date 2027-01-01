@@ -250,6 +250,17 @@ public sealed class TestApp : IDisposable
         bool? access = null, string? id = null, string? secret = null) => Notify(async service =>
         await service.UpdateAsync(new(NewId(), (await service.GetAsync(default)).Version, enabled, url, topic, token, access, id, secret), default));
 
+    /// <summary>儲存摘要排程，自動附上目前的版本，未提供的報別維持原值。</summary>
+    public Task<SummarySettingsView> Schedule(SummaryPlan? daily = null, SummaryPlan? weekly = null, SummaryPlan? evening = null) => Notify(async service =>
+        await service.UpdateSummariesAsync(new(NewId(), (await service.GetSummariesAsync(default)).Version, daily, weekly, evening), default));
+
+    /// <summary>以目前時刻查詢各摘要的下一個時段，與後台呼叫相同的入口。</summary>
+    public async Task<NextSummaries> NextSummaries()
+    {
+        await using var scope = _factory!.Services.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<SummarySchedule>().GetNextSummariesAsync(LocalTime.Now(Clock).Utc, default);
+    }
+
     /// <summary>移除部署設定中的 Client 與通知後重新啟動，代表移轉完成後的正式環境。</summary>
     public void RestartMigrated()
     {

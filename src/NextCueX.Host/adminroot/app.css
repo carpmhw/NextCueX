@@ -127,6 +127,17 @@ summary:hover { background: var(--hover); }
 .facts-line { display: flex; flex-wrap: wrap; gap: 0 1rem; grid-column: 1 / 4; }
 .body { padding: 0 0 1rem 1rem; font-size: .875rem; }
 
+/* 摘要排程 */
+.plan { margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
+.plan > legend { float: inline-start; width: 100%; } /* 預設會壓在框線上 */
+.plan > legend + * { clear: both; margin-top: 0; }
+.plan fieldset legend { margin-top: .75rem; font-size: inherit; font-weight: 550; }
+.days { display: flex; flex-wrap: wrap; gap: 0 1rem; }
+.days .check, .times .field > label { margin-top: 0; }
+.times { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .75rem; margin-top: .5rem; }
+.upcoming { margin-top: .5rem; }
+.upcoming time { color: inherit; font-size: inherit; }
+
 /* 表單與對話框 */
 label { display: grid; gap: .375rem; margin-top: 1rem; font-weight: 550; }
 label > :is(input, select) { width: 100%; font-weight: 400; }
@@ -158,7 +169,7 @@ dialog h1 { font-size: 1.375rem; margin-bottom: .75rem; }
 }
 @media (max-width: 760px) {
   main { padding-block: 1.5rem; }
-  nav { font-size: .875rem; }
+  nav { font-size: .875rem; justify-content: flex-start; column-gap: .75rem; }
   .identity { font-size: 1.125rem; }
   .row { grid-template-columns: minmax(0, 1fr) auto auto .625rem; gap: .375rem .75rem; padding: .875rem; }
   .row > :first-child { grid-column: 1 / 4; }

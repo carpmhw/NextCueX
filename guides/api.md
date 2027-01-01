@@ -16,7 +16,7 @@
 | `/api/reminders` | GET | 查詢提醒，可用 `taskId`、`status`（可重複）、`from`、`to`、`page`、`pageSize` |
 | `/api/reminders` | POST | 新增提醒 |
 | `/api/reminders/{id}` | PATCH | 改期或取消提醒 |
-| `/api/deliveries` | GET | 最近 100 筆投遞紀錄，包含早報、週報與漏送通知，可用 `status`、`from`、`to` |
+| `/api/deliveries` | GET | 最近 100 筆投遞紀錄，包含早報（`Daily`）、週報（`Weekly`）、晚間回顧（`Evening`）與漏送通知，可用 `status`、`from`、`to`。略過的空報為 `Stopped`，`attempts` 為 0 |
 | `/api/status` | GET | 版本、最近備份時間與警告 |
 
 - 每次寫入都要有新的 `requestId`。連線中斷時以相同 `requestId` 與內容重送，會得到原結果而不會重複寫入。

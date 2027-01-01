@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -36,6 +37,9 @@ public static class TodoJson
         options.Converters.Add(new EnumNameConverter<DeliveryStatus>());
         options.Converters.Add(new EnumNameConverter<SendOutcome>());
         options.Converters.Add(new EnumNameConverter<SendFailure>());
+        options.Converters.Add(new EnumNameConverter<SkipReason>());
+        options.Converters.Add(new EnumNameConverter<DayOfWeek>());
+        options.Converters.Add(new MinuteConverter());
         options.Converters.Add(new EnumNameConverter<ClientAuth>());
         options.Converters.Add(new EnumNameConverter<ClientAccess>());
         options.Converters.Add(new EnumNameConverter<AuditAction>());
@@ -45,6 +49,19 @@ public static class TodoJson
     // 將 JSON 錯誤轉成只含欄位路徑的訊息。原始訊息可能帶入內容或型別名稱，不直接回傳。
     public static TodoException ToTodoException(JsonException error) =>
         TodoException.Invalid($"JSON 內容或欄位無效，位置：{error.Path ?? "$"}");
+
+    /// <summary>當地時間固定為 HH:mm。內建格式含秒，也接受多種寫法，同一個設定會有不同的表示方式。</summary>
+    sealed class MinuteConverter : JsonConverter<TimeOnly>
+    {
+        // 與列舉相同，不合法時由序列化器補上欄位路徑。
+        public override TimeOnly Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+            reader.TokenType == JsonTokenType.String && reader.GetString() is { Length: 5 } text
+                && TimeOnly.TryParseExact(text, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time) ? time : throw new JsonException();
+
+        // 輸出與讀取相同的格式。
+        public override void Write(Utf8JsonWriter writer, TimeOnly value, JsonSerializerOptions options) =>
+            writer.WriteStringValue(value.ToString("HH:mm", CultureInfo.InvariantCulture));
+    }
 
     /// <summary>
     /// 只接受完整的列舉名稱。內建的 JsonStringEnumConverter 會將逗號分隔的名稱做位元組合，

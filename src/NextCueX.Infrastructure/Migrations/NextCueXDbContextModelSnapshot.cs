@@ -169,6 +169,9 @@ namespace NextCueX.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("SkipReason")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -315,6 +318,31 @@ namespace NextCueX.Infrastructure.Migrations
                     b.HasKey("RequestId");
 
                     b.ToTable("RequestRecords");
+                });
+
+            modelBuilder.Entity("NextCueX.Core.SummarySettings", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Daily")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Evening")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Weekly")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("SummarySettings");
                 });
 
             modelBuilder.Entity("NextCueX.Core.TaskEvent", b =>

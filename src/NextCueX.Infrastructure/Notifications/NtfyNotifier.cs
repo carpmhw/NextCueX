@@ -79,8 +79,12 @@ public sealed class NtfyNotifier(HttpClient http, TimeProvider clock) : INotific
     }
 
     // 發布固定內容。每次使用新的序號，手機才會顯示成新的通知，也不會覆蓋既有提醒。
-    public async Task<NotificationTestOutcome> PublishTestAsync(NotificationTarget target) =>
-        Explain(await PublishAsync(target, $"test-{Guid.NewGuid():N}", "NextCueX 測試通知", "這是由管理後台送出的測試。", CancellationToken.None));
+    public Task<NotificationTestOutcome> PublishTestAsync(NotificationTarget target) =>
+        PublishSampleAsync(target, "NextCueX 測試通知", "這是由管理後台送出的測試。");
+
+    // 發布由呼叫端提供的範例，序號規則與測試通知相同。
+    public async Task<NotificationTestOutcome> PublishSampleAsync(NotificationTarget target, string title, string message) =>
+        Explain(await PublishAsync(target, $"test-{Guid.NewGuid():N}", title, message, CancellationToken.None));
 
     // 發布並核對回應。代理或登入頁也可能回 200，須看到 ntfy 的訊息識別碼與相同主題才算接受。
     async Task<Reply> PublishAsync(NotificationTarget target, string key, string title, string message, CancellationToken ct)
