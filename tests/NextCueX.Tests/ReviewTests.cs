@@ -174,6 +174,37 @@ public class ReviewTests
     }
 
     [Fact]
+    public async Task 即將到期以服務的今天為下限_外地還沒過完的昨天不列()
+    {
+        using var app = TestApp.WithReminders();
+        const string newYork = "America/New_York"; // 此刻是 12/21 20:00
+        var yesterday = await app.Add("紐約昨天", new { dueDate = "2026-12-21", timeZone = newYork });
+        var today = await app.Add("紐約今天", new { dueDate = "2026-12-22", timeZone = newYork });
+        var last = await app.Add("紐約後天", new { dueDate = "2026-12-24", timeZone = newYork });
+        await app.Add("紐約大後天", new { dueDate = "2026-12-25", timeZone = newYork });
+        var soon = await app.Add("紐約昨晚九點", new { dueAt = "2026-12-21T21:00:00-05:00", timeZone = newYork }); // 台北今天 10:00
+        Assert.False((bool)(await app.Task(yesterday))["isOverdue"]!);
+        Assert.Equal([today, last, soon], await Ids(app, "DueWithoutReminder"));
+
+        await Remind(app, soon, "2026-12-22T10:00:00+08:00"); // 期限當刻仍算
+        await Remind(app, last, "2026-12-25T13:00:00+08:00"); // 紐約 12/25 零時，已不在期限內
+        Assert.Equal([today, last], await Ids(app, "DueWithoutReminder"));
+        await Remind(app, last, "2026-12-25T12:59:59+08:00");
+        Assert.Equal([today], await Ids(app, "DueWithoutReminder"));
+    }
+
+    [Fact]
+    public async Task 外地已過完的今天視為逾期_不列入即將到期()
+    {
+        using var app = new TestApp();
+        var id = await app.Add("東京今天", new { dueDate = "2026-12-22", timeZone = "Asia/Tokyo" });
+        SetClock(app, "2026-12-22T22:59:59+08:00");
+        Assert.Equal([id], await Ids(app, "DueWithoutReminder"));
+        SetClock(app, "2026-12-22T23:00:00+08:00"); // 東京的隔日零時
+        Assert.Empty(await Ids(app, "DueWithoutReminder"));
+    }
+
+    [Fact]
     public async Task 只有現在至期限內等待送出的提醒才算有提醒()
     {
         using var app = TestApp.WithReminders();

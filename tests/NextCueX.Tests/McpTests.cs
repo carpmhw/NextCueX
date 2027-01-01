@@ -281,6 +281,27 @@ public class McpTests
         Assert.Empty(app.Ntfy.Received);
     }
 
+    [Fact]
+    public async Task 缺提醒回顧跨時區時_MCP_與_REST_的項目_總數與分頁一致且不異動()
+    {
+        using var app = TestApp.WithReminders();
+        await app.Add("紐約昨天", new { dueDate = "2026-12-21", timeZone = "America/New_York" }); // 當地還沒過午夜
+        foreach (var (title, date) in new[] { ("今天", "2026-12-22"), ("明天", "2026-12-23"), ("後天", "2026-12-24"), ("大後天", "2026-12-25") })
+            await app.Add(title, new { dueDate = date });
+        string Stored() => app.Sql<string>("SELECT (SELECT group_concat(Version) FROM Tasks) || (SELECT COUNT(*) FROM TaskEvents) || (SELECT COUNT(*) FROM RequestRecords) || (SELECT COUNT(*) FROM Deliveries)");
+        var before = Stored();
+        var viewer = await app.Mcp(TestApp.Viewer);
+        foreach (var (page, ids) in new[] { (1, new[] { 2, 3 }), (2, new[] { 4 }), (3, Array.Empty<int>()) })
+        {
+            var result = await Call(viewer, "review_tasks", new { rule = "DueWithoutReminder", page, pageSize = 2 });
+            Assert.Equal(ids, result["items"]!.AsArray().Select(i => (int)i!["id"]!));
+            Assert.Equal(3, (int)result["total"]!);
+            Assert.Equal((await app.Get($"/api/review?rule=DueWithoutReminder&page={page}&pageSize=2")).ToJsonString(), result.ToJsonString());
+        }
+        Assert.Equal(before, Stored());
+        Assert.Empty(app.Ntfy.Requests);
+    }
+
     [Theory]
     [InlineData("2026-12-22T09:00:00+08:00", "2026-12-22", "週二", "2026-12-21", "2026-12-27", "2026-12-28", "2027-01-03")]
     [InlineData("2026-12-23T02:30:00+08:00", "2026-12-23", "週三", "2026-12-21", "2026-12-27", "2026-12-28", "2027-01-03")] // 凌晨仍依日曆日

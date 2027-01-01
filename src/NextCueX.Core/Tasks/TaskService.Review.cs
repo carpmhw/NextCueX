@@ -62,7 +62,8 @@ public sealed partial class TaskService
                     return task.DueOrderUtc is null ? Item("沒有期限") : null;
                 case ReviewRule.DueWithoutReminder:
                     var dueDay = task.DueDate ?? (task.DueAtUtc is { } at ? LocalTime.DateIn(at, LocalTime.Default) : null);
-                    if (dueDay is null || dueDay > today.AddDays(DueSoonDays) || task.IsOverdueAt(now))
+                    // 範圍以服務的日期判斷，逾期則依該筆待辦的時區：外地的昨天可能還沒過完，沒有逾期但也不在今天至後天
+                    if (dueDay is null || dueDay < today || dueDay > today.AddDays(DueSoonDays) || task.IsOverdueAt(now))
                         return null;
                     // 日期型的界線是隔日零時，那一刻已不在期限內；精確期限則包含該時刻。
                     if (reminders[task.Id].Any(r => task.DueDate is null ? r.RemindAtUtc <= task.DueOrderUtc : r.RemindAtUtc < task.DueOrderUtc))
