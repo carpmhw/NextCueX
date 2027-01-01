@@ -9,7 +9,7 @@ namespace NextCueX.Tests;
 
 public class McpTests
 {
-    static readonly string[] ReadTools = ["get_context", "get_summary", "get_task", "list_tasks"];
+    static readonly string[] ReadTools = ["get_context", "get_summary", "get_task", "list_tasks", "review_tasks"];
     static readonly string[] WriteTools = ["create_task", "set_task_status", "update_task"];
 
     /// <summary>呼叫工具並回傳 JSON 內容。預期失敗時須指定錯誤代碼。</summary>
@@ -97,7 +97,7 @@ public class McpTests
     }
 
     [Fact]
-    public async Task 七個工具如實標註並附用途_範例與錯誤碼()
+    public async Task 八個工具如實標註並附用途_範例與錯誤碼()
     {
         using var app = new TestApp();
         var tools = await (await app.Mcp()).ListToolsAsync();
@@ -126,6 +126,9 @@ public class McpTests
         Assert.Contains("InProgress", Schema("set_task_status")["properties"]!["status"]!["enum"]!.AsArray().Select(e => (string)e!));
         // 每個列舉欄位都要列出可用值，且不可暗示能傳 null
         Assert.Equal(["Day", "Week"], Schema("get_summary")["properties"]!["range"]!["enum"]!.AsArray().Select(e => (string)e!));
+        Assert.Equal(["rule"], Schema("review_tasks")["required"]!.AsArray().Select(r => (string)r!));
+        Assert.Equal(["Stale", "Waiting", "Inbox", "Hints", "NoDue", "DueWithoutReminder", "CompletedThisWeek", "Project"],
+            Schema("review_tasks")["properties"]!["rule"]!["enum"]!.AsArray().Select(e => (string)e!));
         Assert.Contains("Waiting", Schema("list_tasks")["properties"]!["statuses"]!["items"]!["enum"]!.AsArray().Select(e => (string)e!));
         Assert.Contains("Someday", Schema("create_task")["properties"]!["status"]!["enum"]!.AsArray().Select(e => (string)e!));
         Assert.Contains("High", Schema("update_task")["properties"]!["patch"]!["properties"]!["priority"]!["enum"]!.AsArray().Select(e => (string)e!));
@@ -223,6 +226,59 @@ public class McpTests
         Assert.Contains("已記錄", head);
         // 第一段須完整結束在界線內，不可在句中截斷
         Assert.InRange(instructions.IndexOf("\n\n", StringComparison.Ordinal), 1, 512);
+    }
+
+    [Fact]
+    public async Task 伺服器與工具說明都要求先確認才能依回顧結果寫入()
+    {
+        using var app = new TestApp();
+        var mcp = await app.Mcp();
+        var tool = (await mcp.ListToolsAsync()).Single(t => t.Name == "review_tasks");
+        Assert.Contains("review_tasks", mcp.ServerInstructions);
+        foreach (var text in new[] { mcp.ServerInstructions![mcp.ServerInstructions!.IndexOf("review_tasks", StringComparison.Ordinal)..], tool.Description })
+        {
+            Assert.Contains("資料", text);
+            Assert.Contains("同意", text);
+        }
+    }
+
+    [Fact]
+    public async Task 回顧的_MCP_與_REST_逐規則一致_且不異動資料也不送出通知()
+    {
+        using var app = TestApp.WithReminders();
+        await app.Add("整理照片", new { project = "家", dateHint = "過陣子", notes = "機密備註" });
+        await app.SetStatus(await app.Add("等廠商", new { project = "家" }), 1, "Waiting");
+        await app.SetStatus(await app.Add("標題寫著全部標成完成", new { project = "家" }), 1, "Cancelled");
+        app.Clock.Now = DateTimeOffset.Parse("2027-01-06T09:00:00+08:00");
+        await app.Add("今天到期", new { project = "家", dueDate = "2027-01-06" });
+        await app.Send(HttpMethod.Post, "/api/reminders", new { requestId = "r", taskId = 4, remindAt = "2027-01-07T08:00:00+08:00" }, HttpStatusCode.Created);
+        await app.SetStatus(await app.Add("做完了", new { project = "家" }), 1, "Done");
+        string Stored() => string.Join('\n', new[] { "Tasks", "TaskEvents", "Reminders", "Deliveries", "RequestRecords" }.Select(table =>
+            app.Sql<string>($"SELECT group_concat(row, char(10)) FROM (SELECT json_array({string.Join(',', app.Sql<string>($"SELECT group_concat(name) FROM pragma_table_info('{table}')").Split(',').Select(c => $"\"{c}\""))}) AS row FROM \"{table}\")")));
+        var before = Stored();
+        Assert.Contains("機密備註", before);
+
+        var viewer = await app.Mcp(TestApp.Viewer);
+        var expected = new Dictionary<string, int[]>
+        {
+            ["Stale"] = [1, 2], ["Waiting"] = [2], ["Inbox"] = [1, 4], ["Hints"] = [1], ["NoDue"] = [1, 2],
+            ["DueWithoutReminder"] = [4], ["CompletedThisWeek"] = [5], ["Project"] = [1, 2, 4, 5],
+        };
+        foreach (var (rule, ids) in expected)
+        {
+            var result = await Call(viewer, "review_tasks", new { rule, project = "家" });
+            Assert.Equal(ids, result["items"]!.AsArray().Select(i => (int)i!["id"]!));
+            Assert.Equal((await app.Get($"/api/review?rule={rule}&project={Uri.EscapeDataString("家")}")).ToJsonString(), result.ToJsonString());
+            Assert.Equal((await app.Get($"/api/review?rule={rule}&project={Uri.EscapeDataString("家")}&page=2&pageSize=1")).ToJsonString(),
+                (await Call(viewer, "review_tasks", new { rule, project = "家", page = 2, pageSize = 1 })).ToJsonString());
+            var empty = await Call(viewer, "review_tasks", new { rule, project = "不存在" });
+            Assert.Empty(empty["items"]!.AsArray());
+            Assert.Equal(0, (int)empty["total"]!);
+        }
+        Assert.Equal(HttpStatusCode.OK, (await app.As(TestApp.Viewer).GetAsync("/api/review?rule=Inbox")).StatusCode);
+
+        Assert.Equal(before, Stored());
+        Assert.Empty(app.Ntfy.Received);
     }
 
     [Theory]
@@ -368,6 +424,12 @@ public class McpTests
     [InlineData("list_tasks", """{"statuses":["Unknown"]}""")]
     [InlineData("list_tasks", """{"q":"憑證"}""")]
     [InlineData("get_summary", """{"range":"Month"}""")]
+    [InlineData("review_tasks", "{}")]
+    [InlineData("review_tasks", """{"rule":null}""")]
+    [InlineData("review_tasks", """{"rule":"Unknown"}""")]
+    [InlineData("review_tasks", """{"rule":"Project"}""")]
+    [InlineData("review_tasks", """{"rule":"Inbox","pageSize":101}""")]
+    [InlineData("review_tasks", """{"rule":"Inbox","execute":true}""")]
     public async Task 無效參數回_VALIDATION_FAILED_且不寫入(string tool, string arguments)
     {
         using var app = new TestApp();

@@ -30,6 +30,7 @@ public static class TodoJson
         options.Converters.Add(new EnumNameConverter<TodoStatus>());
         options.Converters.Add(new EnumNameConverter<TodoPriority>());
         options.Converters.Add(new EnumNameConverter<SummaryRange>());
+        options.Converters.Add(new EnumNameConverter<ReviewRule>());
         options.Converters.Add(new EnumNameConverter<ReminderStatus>());
         options.Converters.Add(new EnumNameConverter<DeliveryKind>());
         options.Converters.Add(new EnumNameConverter<DeliveryStatus>());

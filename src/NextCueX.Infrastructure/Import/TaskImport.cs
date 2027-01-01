@@ -20,15 +20,13 @@ public sealed record ImportPlan(IReadOnlyList<ImportItem> Items, IReadOnlyList<(
 /// <summary>一次性匯入 TODO.md。以來源編號防止重複，任何一筆有問題就整批不寫入。</summary>
 public static class TaskImport
 {
-    const string EventType = "Imported";
-
     // 將來源與資料庫比對並分類，不寫入。
     // 「相同」以當初匯入的內容為準，因此事項在匯入後被修改，重送同一份來源仍算已存在。
     public static async Task<ImportPlan> PlanAsync(NextCueXDbContext db, string text)
     {
         var (tasks, errors) = MarkdownTodo.Parse(text);
         var existing = await db.Tasks.AsNoTracking().Where(t => t.SourceId != null).ToDictionaryAsync(t => t.SourceId!);
-        var imported = await db.TaskEvents.AsNoTracking().Where(e => e.Type == EventType).ToDictionaryAsync(e => e.TaskId, e => e.ChangesJson);
+        var imported = await db.TaskEvents.AsNoTracking().Where(e => e.Type == TaskEvent.Imported).ToDictionaryAsync(e => e.TaskId, e => e.ChangesJson);
         return new([.. tasks.Select(t => new ImportItem(t.Line, t.Task,
             !existing.TryGetValue(t.Task.SourceId!, out var current) ? ImportCategory.新增
             : current.CreatedAtUtc == t.Task.CreatedAtUtc && imported.GetValueOrDefault(current.Id) == Changes(t.Task) ? ImportCategory.已存在
@@ -51,7 +49,7 @@ public static class TaskImport
             db.TaskEvents.Add(new()
             {
                 TaskId = task.Id,
-                Type = EventType,
+                Type = TaskEvent.Imported,
                 Client = TaskEvent.SystemClient,
                 Version = task.Version,
                 OccurredAtUtc = nowUtc,

@@ -25,12 +25,14 @@
 
 > 「週五前要更新 NAS 憑證」<br>
 > 「這週有哪些事？」<br>
-> 「憑證那件做完了」
+> 「憑證那件做完了」<br>
+> 「有哪些事放很久沒處理？」
 
 ## 特色
 
 - **共用資料**：MCP 與 [REST API](guides/api.md) 可查詢、新增、修改與完成同一批待辦。
 - **保留原話**：「下個月」等模糊時間不會自動轉成期限。
+- **協助整理**：找出久未處理、等待過久或缺少提醒的事項，[依規則](guides/api.md#回顧)說明原因，同意後才修改。
 - **安全寫入**：拒絕覆蓋新版資料；以相同請求編號與內容重送不會重複寫入。
 - **來源可查**：歷程記錄異動的客戶端，可個別授權或撤銷。
 - **自動備份**：每天備份 SQLite 並檢查完整性。
@@ -74,7 +76,7 @@ MCP 端點為 `http://127.0.0.1:5180/mcp`（Streamable HTTP），使用與 REST 
 
 | 用途 | 工具 |
 |---|---|
-| 查詢待辦 | `get_context`、`list_tasks`、`get_task`、`get_summary` |
+| 查詢待辦 | `get_context`、`list_tasks`、`get_task`、`get_summary`、`review_tasks` |
 | 修改待辦 | `create_task`、`update_task`、`set_task_status` |
 | 手機提醒 | `create_reminder`、`list_reminders`、`update_reminder` |
 

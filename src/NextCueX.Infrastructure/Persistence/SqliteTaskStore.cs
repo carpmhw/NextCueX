@@ -51,6 +51,24 @@ public sealed class SqliteTaskStore(NextCueXDbContext db) : ITaskStore
         return (items, total);
     }
 
+    // 專案與清單相同，須完全一致。
+    public async Task<IReadOnlyList<TodoTask>> ListForReviewAsync(
+        IReadOnlyList<TodoStatus> statuses, string? project, DateTime completedFromUtc, DateTime completedToUtc, CancellationToken ct) =>
+        await db.Tasks.AsNoTracking()
+            .Where(t => statuses.Contains(t.Status) && (project == null || t.Project == project)
+                && (t.Status != TodoStatus.Done || (t.CompletedAtUtc >= completedFromUtc && t.CompletedAtUtc <= completedToUtc)))
+            .OrderBy(t => t.Id).ToListAsync(ct);
+
+    // 一次取回全部待辦的歷程，避免逐筆查詢。
+    public async Task<IReadOnlyList<TaskEvent>> ListStatusEventsAsync(IReadOnlyList<int> taskIds, CancellationToken ct) =>
+        await db.TaskEvents.AsNoTracking()
+            .Where(e => taskIds.Contains(e.TaskId) && e.ChangesJson.Contains("\"status\":")).ToListAsync(ct);
+
+    // 與歷程相同，一次取回全部待辦的提醒。
+    public async Task<IReadOnlyList<Reminder>> ListPendingRemindersAsync(IReadOnlyList<int> taskIds, DateTime fromUtc, CancellationToken ct) =>
+        await db.Reminders.AsNoTracking()
+            .Where(r => r.Status == ReminderStatus.Pending && r.RemindAtUtc >= fromUtc && taskIds.Contains(r.TaskId)).ToListAsync(ct);
+
     // 投遞紀錄包含自己的排程，以及告知漏送的合併通知。
     public async Task<(IReadOnlyList<ReminderRecord> Items, int Total)> SearchRemindersAsync(
         ReminderQuery query, DateTime? from, DateTime? before, CancellationToken ct)

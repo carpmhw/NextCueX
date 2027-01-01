@@ -11,6 +11,7 @@
 | `/api/tasks/{id}/events` | GET | 異動歷程與來源客戶端 |
 | `/api/changes` | GET | 一天內異動過的待辦，各列出最後一次的來源客戶端 |
 | `/api/summary` | GET | 摘要，可用 `date` 與 `range=day` 或 `week` |
+| `/api/review` | GET | [回顧](#回顧)，須提供 `rule`，可用 `project`、`page`、`pageSize` |
 | `/api/reminders` | GET | 查詢提醒，可用 `taskId`、`status`（可重複）、`from`、`to`、`page`、`pageSize` |
 | `/api/reminders` | POST | 新增提醒 |
 | `/api/reminders/{id}` | PATCH | 改期或取消提醒 |
@@ -24,6 +25,26 @@
 - 值為空的欄位不會出現在回應中。`warnings` 含 `DUE_IN_PAST` 表示已寫入，但期限早於現在。
 - 錯誤格式為 `{"code":"…","message":"…"}`。
 
+## 回顧
+
+`/api/review` 與 MCP 的 `review_tasks` 每次依一項規則列出待辦，結果相同，只供查詢，不會修改資料或送出通知。
+
+| `rule` | 列出的事項 | 依據欄位 |
+|---|---|---|
+| `Stale` | 未結案，最後異動滿 14 天 | `days`、`lastChangedAt` |
+| `Waiting` | 連續等待滿 7 天，修改內容不重新起算 | `days`、`waitingSince` |
+| `Inbox` | 仍在收件匣 | |
+| `Hints` | 未結案，留有時間或提醒的原話 | `dateHint`、`remindHint` 與各自的說話日期 |
+| `NoDue` | 未結案，沒有期限。回顧日不算期限 | |
+| `DueWithoutReminder` | 未逾期且在今天至後天到期，期限前沒有等待送出的提醒 | `dueDate` 或 `dueAt`、`dueWeekday` |
+| `CompletedThisWeek` | 本週一零時起完成，重開的不列 | `completedAt` |
+| `Project` | 指定專案的未結案與本週完成事項，須提供 `project` | 本週完成的附上 `completedAt` |
+
+- 每筆另有編號、標題、專案、狀態、版本與命中原因 `reason`，依編號排序。不含備註。
+- `project` 須與專案名稱完全相同。天數以完整的 24 小時計算，日期與時間採用台北時區，`dueAt` 則依該筆待辦的時區。
+- `undetermined` 只在 `Waiting` 提供，是歷程不足而無法判斷的筆數。由 TODO.md 匯入的事項從匯入時起算，實際可能等得更久，因此匯入未滿 7 天時也列入這個筆數。
+- `notificationsEnabled` 只在 `DueWithoutReminder` 提供。為 `false` 時，已設定的提醒也不會送出。
+
 ## 呼叫範例
 
 `TOKEN` 見[快速開始](../README.md#快速開始)。請用測試資料，將範例編號與版本換成實際回傳值。
@@ -36,6 +57,7 @@ api -X PATCH http://127.0.0.1:5180/api/tasks/1 -d '{"requestId":"demo-2","expect
 api http://127.0.0.1:5180/api/tasks/1/status -d '{"requestId":"demo-3","expectedVersion":2,"status":"Done"}'
 api -G http://127.0.0.1:5180/api/tasks --data-urlencode 'q=憑證'
 api 'http://127.0.0.1:5180/api/summary?range=week'
+api -G http://127.0.0.1:5180/api/review -d rule=Project --data-urlencode 'project=搬家'
 # 新增或改期須啟用通知，請指定未完成的待辦與未來時間
 api http://127.0.0.1:5180/api/reminders -d '{"requestId":"demo-4","taskId":2,"remindAt":"2099-01-01T08:00:00+08:00"}'
 # 停用或隔離通知時仍可取消

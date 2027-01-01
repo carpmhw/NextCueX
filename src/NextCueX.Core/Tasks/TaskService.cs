@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace NextCueX.Core;
 
 /// <summary>待辦的所有命令與查詢。REST 與後續的 MCP 都直接呼叫，規則不可寫在外層。</summary>
-public sealed partial class TaskService(ITaskStore store, TimeProvider clock)
+public sealed partial class TaskService(ITaskStore store, NotificationState notifications, TimeProvider clock)
 {
     static readonly string[] Clearable = ["due", "reviewDate", "dateHint", "remindHint", "notes", "project"];
 

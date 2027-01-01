@@ -12,7 +12,7 @@ public class AccessTests
         foreach (var token in new[] { null, "wrong", TestApp.ChatGpt.Token + "x", TestApp.ChatGpt.Token[..^1] })
         {
             var http = app.WithToken(token);
-            foreach (var url in new[] { "/api/tasks", $"/api/tasks/{id}", $"/api/tasks/{id}/events", "/api/summary" })
+            foreach (var url in new[] { "/api/tasks", $"/api/tasks/{id}", $"/api/tasks/{id}/events", "/api/summary", "/api/review?rule=Inbox" })
                 Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync(url)).StatusCode);
             Assert.Equal(HttpStatusCode.Unauthorized, (await http.PostAsync("/api/tasks", null)).StatusCode);
         }
@@ -117,6 +117,7 @@ public class AccessTests
         await app.Create("機密錯誤", new { priority = "機密值" }, HttpStatusCode.BadRequest);
         await app.WithToken("wrong-token-value").GetAsync("/api/tasks");
         await app.Get("/api/tasks");
+        await app.Get("/api/review?rule=Project&project=" + Uri.EscapeDataString("機密專案"));
         Assert.NotEmpty(app.Logs.Text);
         Assert.DoesNotContain("token-", app.Logs.Text);
         Assert.DoesNotContain("wrong-token-value", app.Logs.Text);

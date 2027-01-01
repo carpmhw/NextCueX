@@ -81,3 +81,8 @@ public sealed record TaskQuery(
     DateOnly? DueFrom = null, DateOnly? DueTo = null, int Page = 1, int PageSize = 50);
 
 public enum SummaryRange { Day, Week }
+
+/// <summary>回顧規則。每次只查一項，同一筆可由多項規則分別找到。</summary>
+public enum ReviewRule { Stale, Waiting, Inbox, Hints, NoDue, DueWithoutReminder, CompletedThisWeek, Project }
+
+public sealed record ReviewQuery(ReviewRule? Rule, string? Project = null, int Page = 1, int PageSize = 50);
