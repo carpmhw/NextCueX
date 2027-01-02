@@ -7,7 +7,7 @@
 在儲存庫根目錄建置。將 `registry.example.com` 換成主機可用的 Registry，版本與 [`deploy/.env.example`](../deploy/.env.example) 的 `NEXTCUEX_VERSION` 一致：
 
 ```bash
-version=0.11.0
+version=0.12.0
 image=registry.example.com/nextcuex:$version
 docker build --build-arg VERSION="$version" -t "$image" .
 docker push "$image"
@@ -38,7 +38,7 @@ sudo chmod 700 /srv/nextcuex/{data,backups,keys}
 3. 在 **Environment variables** 切換到 **Advanced mode**，貼上並改成你的內容，`192.168.1.10` 為服務主機的區域網路 IP：
 
    ```text
-   NEXTCUEX_IMAGE=registry.example.com/nextcuex:0.11.0
+   NEXTCUEX_IMAGE=registry.example.com/nextcuex:0.12.0
    NEXTCUEX_STORAGE=/srv/nextcuex
    NEXTCUEX_ADMIN_HOST=192.168.1.10
    NEXTCUEX_ADMIN_BIND=192.168.1.10
