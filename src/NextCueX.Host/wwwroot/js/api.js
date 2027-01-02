@@ -15,14 +15,15 @@ export function onUnauthorized(handler) {
 
 // 呼叫 API。token 失效時交由入口處理。儲存期間畫面會鎖住，因此必須有逾時。
 export async function api(path, options = {}) {
+  const token = localStorage.getItem('token');
   let response;
   try {
-    response = await fetch(path, { ...options, signal: AbortSignal.timeout(15000), headers: { Authorization: `Bearer ${localStorage.getItem('token')}`, 'Content-Type': 'application/json' } });
+    response = await fetch(path, { ...options, signal: AbortSignal.timeout(15000), headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } });
   } catch {
     throw new Problem('OFFLINE', '連不到服務。確認手機連著家裡的 Wi-Fi，再試一次。');
   }
   if (response.status === 401) {
-    signOut();
+    if (token === localStorage.getItem('token')) signOut(); // 同時送出的請求較晚才失敗時，不可清掉剛輸入的新 token
     throw new Problem('UNAUTHORIZED', 'token 不正確，或已經停用。');
   }
   let body;

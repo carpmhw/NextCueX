@@ -8,9 +8,6 @@ using NextCueX.Core;
 
 namespace NextCueX.Infrastructure;
 
-/// <summary>NotSent 必須是確定沒有被接受，無法確定時一律為 Unknown。</summary>
-public enum SendOutcome { Sent, NotSent, Unknown }
-
 /// <summary>
 /// 將通知交給 ntfy，也供後台測試。成功只代表伺服器已接受，無法得知手機是否顯示。
 /// 每次請求各自帶入目的地與憑證，不保留前一次的設定。
@@ -29,7 +26,7 @@ public sealed class NtfyNotifier(HttpClient http, TimeProvider clock) : INotific
     const int MaxResponseBytes = 64 * 1024;
 
     /// <summary>一次請求的結果。Outcome 為 Sent 只代表收到 2xx，內容仍須由呼叫端核對。</summary>
-    sealed record Reply(SendOutcome Outcome, string? Error, int? Status = null, JsonElement Body = default);
+    sealed record Reply(SendOutcome Outcome, SendFailure? Failure, string? Error, int? Status = null, JsonElement Body = default);
 
     // 建立只連往指定目的地的連線處理器：不跟隨轉址、不共用 Cookie，也不經過環境變數指定的代理，憑證才不會送到其他主機。
     public static SocketsHttpHandler CreateHandler() => new()
@@ -59,10 +56,10 @@ public sealed class NtfyNotifier(HttpClient http, TimeProvider clock) : INotific
     }
 
     // 送出一則通知。錯誤只回傳原因，不含內容與憑證，可直接寫入日誌與投遞紀錄。
-    public async Task<(SendOutcome Outcome, string? Error)> SendAsync(NotificationTarget target, string key, string title, string message, CancellationToken ct)
+    public async Task<(SendOutcome Outcome, SendFailure? Failure, string? Error)> SendAsync(NotificationTarget target, string key, string title, string message, CancellationToken ct)
     {
         var reply = await PublishAsync(target, key, title, message, ct);
-        return (reply.Outcome, reply.Error);
+        return (reply.Outcome, reply.Failure, reply.Error);
     }
 
     // 核對帳號。ntfy 對未登入者也回 200，因此必須確認回應中的身分，而不是只看狀態碼。
@@ -82,8 +79,12 @@ public sealed class NtfyNotifier(HttpClient http, TimeProvider clock) : INotific
     }
 
     // 發布固定內容。每次使用新的序號，手機才會顯示成新的通知，也不會覆蓋既有提醒。
-    public async Task<NotificationTestOutcome> PublishTestAsync(NotificationTarget target) =>
-        Explain(await PublishAsync(target, $"test-{Guid.NewGuid():N}", "NextCueX 測試通知", "這是由管理後台送出的測試。", CancellationToken.None));
+    public Task<NotificationTestOutcome> PublishTestAsync(NotificationTarget target) =>
+        PublishSampleAsync(target, "NextCueX 測試通知", "這是由管理後台送出的測試。");
+
+    // 發布由呼叫端提供的範例，序號規則與測試通知相同。
+    public async Task<NotificationTestOutcome> PublishSampleAsync(NotificationTarget target, string title, string message) =>
+        Explain(await PublishAsync(target, $"test-{Guid.NewGuid():N}", title, message, CancellationToken.None));
 
     // 發布並核對回應。代理或登入頁也可能回 200，須看到 ntfy 的訊息識別碼與相同主題才算接受。
     async Task<Reply> PublishAsync(NotificationTarget target, string key, string title, string message, CancellationToken ct)
@@ -92,7 +93,7 @@ public sealed class NtfyNotifier(HttpClient http, TimeProvider clock) : INotific
         var reply = await RequestAsync(target, HttpMethod.Post, "/", content, ct);
         return reply.Outcome != SendOutcome.Sent
             || (Text(reply.Body, "id") is { Length: > 0 } && Text(reply.Body, "event") == "message" && Text(reply.Body, "topic") == target.Topic)
-            ? reply : new(SendOutcome.Unknown, "回應不是 ntfy 的訊息");
+            ? reply : new(SendOutcome.Unknown, SendFailure.Unclear, "回應不是 ntfy 的訊息");
     }
 
     // 送出一次請求，不重試。
@@ -114,21 +115,24 @@ public sealed class NtfyNotifier(HttpClient http, TimeProvider clock) : INotific
             if (!response.IsSuccessStatusCode)
             {
                 // 中間代理的逾時或斷線，後方的 ntfy 可能已經接受。520 與 524 為 Cloudflare 的同類代碼。
-                return new(status is 502 or 504 or 520 or 524 ? SendOutcome.Unknown : SendOutcome.NotSent, $"HTTP {status}", status);
+                var failure = status switch { 401 or 403 => SendFailure.Rejected, 429 => SendFailure.RateLimited, _ => SendFailure.Upstream };
+                return new(status is 502 or 504 or 520 or 524 ? SendOutcome.Unknown : SendOutcome.NotSent, failure, $"HTTP {status}", status);
             }
             await response.Content.LoadIntoBufferAsync(MaxResponseBytes, linked.Token);
-            return new(SendOutcome.Sent, null, status, await ReadJsonAsync(response.Content));
+            return new(SendOutcome.Sent, null, null, status, await ReadJsonAsync(response.Content));
         }
         catch (HttpRequestException error)
         {
             return error.HttpRequestError is HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError or HttpRequestError.SecureConnectionError
-                ? new(SendOutcome.NotSent, "無法連線")
-                : new(SendOutcome.Unknown, "連線中斷");
+                ? new(SendOutcome.NotSent, SendFailure.Connection, "無法連線")
+                // 回應過大或格式錯誤時連線沒有問題，不可歸為連線失敗
+                : new(SendOutcome.Unknown, error.HttpRequestError is HttpRequestError.ConfigurationLimitExceeded or HttpRequestError.InvalidResponse
+                    ? SendFailure.Unclear : SendFailure.Connection, "連線中斷");
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             // 不是由整體時限觸發，即為尚未建立連線就逾時，請求確定沒有送出
-            return timeout.IsCancellationRequested ? new(SendOutcome.Unknown, "逾時") : new(SendOutcome.NotSent, "無法連線");
+            return timeout.IsCancellationRequested ? new(SendOutcome.Unknown, SendFailure.Timeout, "逾時") : new(SendOutcome.NotSent, SendFailure.Connection, "無法連線");
         }
     }
 

@@ -13,6 +13,20 @@ public interface ITaskStore
     /// <summary>依期限先後列出，無期限排最後，同序以編號排列。dueAtFrom 與 dueAtBefore 是日期區間對應的 UTC 界線。</summary>
     Task<(IReadOnlyList<TodoTask> Items, int Total)> SearchAsync(TaskQuery query, DateTime? dueAtFrom, DateTime? dueAtBefore, CancellationToken ct);
 
+    /// <summary>列出符合檢視的未結束待辦。依回顧日、期限界線或專案排列，同值以編號排列，沒有專案的排最後。</summary>
+    Task<(IReadOnlyList<TodoTask> Items, int Total)> ListViewAsync(
+        WorkspaceView view, DateTime nowUtc, DateOnly today, int page, int pageSize, CancellationToken ct);
+
+    /// <summary>列出符合狀態與專案的待辦，依編號排列，供回顧規則逐筆判斷。已完成者只含指定期間內完成的，起訖時刻都包含。</summary>
+    Task<IReadOnlyList<TodoTask>> ListForReviewAsync(
+        IReadOnlyList<TodoStatus> statuses, string? project, DateTime completedFromUtc, DateTime completedToUtc, CancellationToken ct);
+
+    /// <summary>列出多筆待辦可能變更過狀態的歷程。只以文字縮小範圍，呼叫端仍須核對內容。</summary>
+    Task<IReadOnlyList<TaskEvent>> ListStatusEventsAsync(IReadOnlyList<int> taskIds, CancellationToken ct);
+
+    /// <summary>列出多筆待辦在指定時刻或之後仍等待送出的提醒。</summary>
+    Task<IReadOnlyList<Reminder>> ListPendingRemindersAsync(IReadOnlyList<int> taskIds, DateTime fromUtc, CancellationToken ct);
+
     /// <summary>依提醒時間列出，附上各自的投遞紀錄。界線為提醒時間的 UTC。</summary>
     Task<(IReadOnlyList<ReminderRecord> Items, int Total)> SearchRemindersAsync(ReminderQuery query, DateTime? from, DateTime? before, CancellationToken ct);
 

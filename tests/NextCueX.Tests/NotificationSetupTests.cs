@@ -322,6 +322,7 @@ public class NotificationSetupTests
         var (code, output) = app.Admin(["restore", name, "--replace"]);
         Assert.True(code == 0, output);
         Assert.Contains("http://ntfy", output);
+        Assert.Contains("這份備份沒有摘要排程", output);
         Assert.Contains("待送 2 筆", output); // 結果未知且已停止重試的不會再送出，不計入
         Assert.Contains("NextCueX__NotificationIsolation=true", output);
         Assert.DoesNotContain(FakeNtfy.Token, output);

@@ -6,6 +6,9 @@ public sealed class TaskEvent
     /// <summary>保留給匯入等非 token 操作的名稱，客戶端不可冒用。</summary>
     public const string SystemClient = "system";
 
+    /// <summary>由 TODO.md 匯入的類型。時間為匯入當下，不代表事項真正進入該狀態的時間。</summary>
+    public const string Imported = "Imported";
+
     public int Id { get; init; }
     public required int TaskId { get; init; }
     public required string Type { get; init; }

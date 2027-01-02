@@ -4,7 +4,7 @@ using NextCueX.Core;
 
 namespace NextCueX.Infrastructure;
 
-public sealed class SqliteClientStore(NextCueXDbContext db) : IClientStore
+public sealed class SqliteClientStore(NextCueXDbContext db, Lazy<SummaryDefaults> defaults) : IClientStore
 {
     // 不追蹤也不快取，單人規模下每次讀取的成本可以忽略。
     public async Task<IReadOnlyList<Client>> ListAsync(CancellationToken ct) =>
@@ -39,9 +39,9 @@ public sealed class SqliteClientStore(NextCueXDbContext db) : IClientStore
 
     // 與待辦相同，以 BEGIN IMMEDIATE 先取得寫入鎖。
     public async Task<IClientSession> BeginWriteAsync(CancellationToken ct) =>
-        new ClientSession(db, await db.Database.BeginTransactionAsync(ct));
+        new ClientSession(db, defaults, await db.Database.BeginTransactionAsync(ct));
 
-    sealed class ClientSession(NextCueXDbContext db, IDbContextTransaction transaction) : IClientSession
+    sealed class ClientSession(NextCueXDbContext db, Lazy<SummaryDefaults> defaults, IDbContextTransaction transaction) : IClientSession
     {
         // 查詢已成功的管理請求，供重送判斷。
         public Task<RequestRecord?> FindRequestAsync(string requestId, CancellationToken ct) =>
@@ -65,6 +65,18 @@ public sealed class SqliteClientStore(NextCueXDbContext db) : IClientStore
 
         // 服務啟動時已建立這一筆，因此必定存在。
         public Task<NotificationChannel> GetNotificationsAsync(CancellationToken ct) => db.NotificationSettings.SingleAsync(ct);
+
+        // 已持有寫入鎖，因此兩個首次儲存不會同時建立。
+        public async Task<SummarySettings> GetSummariesAsync(CancellationToken ct)
+        {
+            if (await db.SummarySettings.SingleOrDefaultAsync(ct) is { } settings)
+                return settings;
+            return db.SummarySettings.Add(SummarySettings.From(defaults.Value)).Entity;
+        }
+
+        // 取得並追蹤未結束的投遞。
+        public async Task<IReadOnlyList<Delivery>> ListOpenDeliveriesAsync(IReadOnlyList<DeliveryKind> kinds, CancellationToken ct) =>
+            await db.Deliveries.Where(d => d.NextAttemptAtUtc != null && kinds.Contains(d.Kind)).ToListAsync(ct);
 
         // 寫入紀錄與請求結果後提交，與先前的異動同成同敗。
         public async Task CommitAsync(AuditEntry entry, RequestRecord request, CancellationToken ct)

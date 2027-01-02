@@ -1,7 +1,7 @@
 namespace NextCueX.Core;
 
-/// <summary>部署端的通知設定。Isolated 供還原演練使用，優先於資料庫，後台無法解除。摘要只在通知啟用時送出。</summary>
-public sealed record NotificationOptions(bool Isolated = false, bool DailySummary = false, bool WeeklySummary = false);
+/// <summary>部署端的通知設定。Isolated 供還原演練使用，優先於資料庫，後台無法解除。</summary>
+public sealed record NotificationOptions(bool Isolated = false);
 
 /// <summary>修改通知設定，未提供的欄位維持原值。憑證為空白時也視為未提供。</summary>
 public sealed record UpdateNotifications(string? RequestId, int? ExpectedVersion, bool? Enabled = null, string? Url = null, string? Topic = null,

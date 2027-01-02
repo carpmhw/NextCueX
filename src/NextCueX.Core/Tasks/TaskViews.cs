@@ -53,3 +53,29 @@ public sealed record ChangeList(string Client, IReadOnlyList<ChangeView> Items);
 public sealed record SummaryGroup(string Group, string Label, int Count, IReadOnlyList<TaskView> Items);
 
 public sealed record SummaryView(DateOnly From, DateOnly To, DateOnly ServerToday, string ServerTodayWeekday, IReadOnlyList<SummaryGroup> Groups);
+
+/// <summary>回顧命中的項目。Reason 說明命中原因，其餘選填欄位為該規則的依據。不含備註，需要時另外讀取單筆。</summary>
+public sealed record ReviewItem(int Id, string Title, string? Project, TodoStatus Status, int Version, string Reason)
+{
+    /// <summary>已經過的完整天數，每 24 小時為一天。</summary>
+    public int? Days { get; init; }
+
+    public DateTimeOffset? LastChangedAt { get; init; }
+    public DateTimeOffset? WaitingSince { get; init; }
+    public string? DateHint { get; init; }
+    public DateOnly? DateHintRecordedOn { get; init; }
+    public string? RemindHint { get; init; }
+    public DateOnly? RemindHintRecordedOn { get; init; }
+    public DateOnly? DueDate { get; init; }
+    public DateTimeOffset? DueAt { get; init; }
+    public string? DueWeekday { get; init; }
+    public DateTimeOffset? CompletedAt { get; init; }
+}
+
+/// <summary>
+/// 單一規則的回顧結果。Undetermined 為歷程不足或剛匯入而無法判斷等待時間的筆數，只在查詢等待時提供。
+/// NotificationsEnabled 只在查詢缺少提醒時提供，停用期間即使有提醒也不會送出。
+/// </summary>
+public sealed record ReviewPage(
+    ReviewRule Rule, IReadOnlyList<ReviewItem> Items, int Total, int Page, int PageSize, int? Undetermined, bool? NotificationsEnabled,
+    DateOnly ServerToday, string ServerTodayWeekday);

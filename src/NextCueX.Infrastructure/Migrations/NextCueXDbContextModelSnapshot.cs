@@ -92,8 +92,14 @@ namespace NextCueX.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("BearerCreatedAtUtc")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("CreatedAtUtc")
                         .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Device")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Email")
@@ -101,6 +107,9 @@ namespace NextCueX.Infrastructure.Migrations
 
                     b.Property<bool>("Enabled")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("ExpiresAtUtc")
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("LastAccessAtUtc")
                         .HasColumnType("TEXT");
@@ -111,6 +120,12 @@ namespace NextCueX.Infrastructure.Migrations
 
                     b.Property<string>("NameKey")
                         .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Purpose")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RotatedAtUtc")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("TokenHash")
@@ -169,6 +184,9 @@ namespace NextCueX.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("SkipReason")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -183,6 +201,42 @@ namespace NextCueX.Infrastructure.Migrations
                     b.HasIndex("ReminderId");
 
                     b.ToTable("Deliveries");
+                });
+
+            modelBuilder.Entity("NextCueX.Core.DeliveryAttempt", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("DeliveryId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Failure")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Number")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SettledAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("StartedAtUtc")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SettledAtUtc");
+
+                    b.HasIndex("DeliveryId", "Number")
+                        .IsUnique();
+
+                    b.ToTable("DeliveryAttempts");
                 });
 
             modelBuilder.Entity("NextCueX.Core.NotificationChannel", b =>
@@ -279,6 +333,31 @@ namespace NextCueX.Infrastructure.Migrations
                     b.HasKey("RequestId");
 
                     b.ToTable("RequestRecords");
+                });
+
+            modelBuilder.Entity("NextCueX.Core.SummarySettings", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Daily")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Evening")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Weekly")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("SummarySettings");
                 });
 
             modelBuilder.Entity("NextCueX.Core.TaskEvent", b =>
@@ -452,6 +531,15 @@ namespace NextCueX.Infrastructure.Migrations
                         .WithMany()
                         .HasForeignKey("ReminderId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("NextCueX.Core.DeliveryAttempt", b =>
+                {
+                    b.HasOne("NextCueX.Core.Delivery", null)
+                        .WithMany()
+                        .HasForeignKey("DeliveryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("NextCueX.Core.Reminder", b =>

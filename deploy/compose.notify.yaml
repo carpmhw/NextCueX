@@ -3,7 +3,7 @@
 # 使用獨立的 ntfy 時不需要本檔。連線設定在後台填寫，服務在 ntfy 停止時仍可使用，因此不設啟動相依。
 services:
   ntfy:
-    image: binwiederhier/ntfy:v2.39.0
+    image: binwiederhier/ntfy:v2.41.0
     command: serve
     environment:
       NTFY_LISTEN_HTTP: ":80"

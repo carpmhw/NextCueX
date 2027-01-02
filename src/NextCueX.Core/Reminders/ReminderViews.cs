@@ -5,9 +5,9 @@ public sealed record DeliveryView(
     string Key, DeliveryKind Kind, DateTime ScheduledAtUtc, DeliveryStatus Status, int Attempts,
     DateTime? LastAttemptAtUtc, DateTime? NextAttemptAtUtc, string? LastError)
 {
-    // 由投遞紀錄建立對外內容。
-    public static DeliveryView From(Delivery d) =>
-        new(d.Key, d.Kind, d.ScheduledAtUtc, d.Status, d.Attempts, d.LastAttemptAtUtc, d.NextAttemptAtUtc, d.LastError);
+    // 由投遞紀錄建立對外內容，下次時間只列仍有效的。
+    public static DeliveryView From(Delivery d, DateTime nowUtc) =>
+        new(d.Key, d.Kind, d.ScheduledAtUtc, d.Status, d.Attempts, d.LastAttemptAtUtc, d.RetryAt(nowUtc), d.LastError);
 }
 
 public sealed record ReminderView(

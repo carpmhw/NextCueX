@@ -11,8 +11,12 @@ public static class Notifications
     public static void AddNotifications(this IServiceCollection services)
     {
         services.AddSingleton(provider => ReadOptions(provider.GetRequiredService<IConfiguration>()));
+        // 已在後台儲存排程後不再解析舊開關，內容有誤也不影響啟動。
+        services.AddSingleton(provider => new Lazy<SummaryDefaults>(() => ReadDefaults(provider.GetRequiredService<IConfiguration>())));
         services.AddSingleton<ICredentialProtector, CredentialProtector>();
         services.AddScoped<INotificationStore, SqliteNotificationStore>();
+        services.AddScoped<ISummaryStore, SqliteSummaryStore>();
+        services.AddScoped<SummarySchedule>();
         services.AddScoped<NotificationState>();
         services.AddScoped<NotificationService>();
         services.AddScoped<ReminderService>();
@@ -28,12 +32,20 @@ public static class Notifications
             provider.GetRequiredService<TimeProvider>()));
         services.AddScoped<INotificationTester>(provider => provider.GetRequiredService<NtfyNotifier>());
         services.AddScoped<NotificationDispatcher>();
+        services.AddScoped<DeliveryDiagnostics>();
         services.AddHostedService<NotificationSchedule>();
     }
 
     // 讀取部署端的開關。隔離的值無法辨識時會拒絕啟動，不會當成沒有設定。
-    static NotificationOptions ReadOptions(IConfiguration configuration) => new(configuration.GetValue<bool>("NextCueX:NotificationIsolation"),
-        configuration.GetValue<bool>("NextCueX:Summary:Daily"), configuration.GetValue<bool>("NextCueX:Summary:Weekly"));
+    static NotificationOptions ReadOptions(IConfiguration configuration) => new(configuration.GetValue<bool>("NextCueX:NotificationIsolation"));
+
+    // 部署設定是否仍有摘要的舊開關。
+    public static bool HasSummarySwitches(IConfiguration configuration) =>
+        new[] { "Daily", "Weekly" }.Any(name => !string.IsNullOrEmpty(configuration[$"NextCueX:Summary:{name}"]));
+
+    // 讀取摘要的舊開關，無法辨識時同樣拒絕啟動。
+    static SummaryDefaults ReadDefaults(IConfiguration configuration) =>
+        new(configuration.GetValue<bool>("NextCueX:Summary:Daily"), configuration.GetValue<bool>("NextCueX:Summary:Weekly"));
 }
 
 /// <summary>每 10 秒檢查一次到期的通知。以資料庫為準而非記憶體計時，重啟或調整時鐘都不會遺漏。停用時仍持續檢查，後台啟用後才會自動恢復。</summary>

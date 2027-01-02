@@ -4,7 +4,7 @@
 
 ## 客戶端與 token
 
-- 每個客戶端各有名稱、憑證與唯讀或讀寫權限，資料庫只保存 token 的雜湊。變更在**下一次請求**生效。
+- 每個客戶端各有名稱、憑證與唯讀或讀寫權限，資料庫只保存 token 的雜湊。變更在**下一次請求**生效，token 到期也是。期限與輪替見[後台](admin.md#token-的期限與輪替)。
 - `deploy/.env` 的 `NextCueX__Clients__*` 只匯入一次，之後修改不會生效。確認可用後請刪除，避免留存 token 明文。
 - 任一組設定無效、重複，或使用保留名稱 `system` 時，整批不寫入並拒絕啟動。也可用 `scripts/admin.sh import-clients` 單獨匯入。
 - 允許清單以外的 Host 與 Origin 一律回 403，可用 `NextCueX__AllowedHosts` 與 `NextCueX__AllowedOrigins` 設定，多個值以分號分隔。
@@ -37,13 +37,13 @@ scripts/copy-backups.sh 使用者@主機:目錄/
 
 ## 狀態警告
 
-`/api/status` 的 `warnings` 與服務日誌會在下列情況警告：
+`/api/status` 的 `warnings` 會在下列情況警告，啟用後台時也可在[總覽](admin.md#6-查看系統狀態)查看。備份的兩項另會寫入服務日誌：
 
 | 代碼 | 意義 |
 |---|---|
 | `BACKUP_STALE` | 最近 48 小時沒有成功的備份 |
 | `BACKUP_COPY_STALE` | 曾啟用異機備份，但最近 48 小時沒有送達 |
-| `NOTIFICATION_FAILING` | 有手機通知連續三次未成功，仍在重試 |
+| `NOTIFICATION_FAILING` | 有手機通知至少三次未確認成功，仍在重試。正在送出的不計入，成功或不再重試後解除。可在後台的[投遞診斷](admin.md#5-追查手機通知)查看原因 |
 | `NOTIFICATION_ISOLATED` | 通知隔離已開啟，不會送出任何通知 |
 
 ## 還原演練
@@ -81,7 +81,7 @@ rm deploy/.env.restore-test
 1. 在 `deploy/.env` 加入 `NextCueX__NotificationIsolation=true`。
 2. 執行 `scripts/admin.sh restore <備份檔路徑> --replace`，核對列出的客戶端、通知目的地與待送數量。還原後服務會維持停止。
 
-   備份來自 0.8.0 或更早的版本，且 `deploy/.env` 已沒有 `NextCueX__Ntfy__*` 時，請一併移除 `NextCueX__Summary__*`，否則解除隔離後會拒絕啟動。在後台重新設定通知後再加回。
+   備份來自 0.8.0 或更早的版本，且 `deploy/.env` 已沒有 `NextCueX__Ntfy__*` 時，請一併移除 `NextCueX__Summary__*`，否則解除隔離後會拒絕啟動。在後台重新設定通知後，到「摘要排程」開啟。
 3. 如需重設密碼，依[管理員帳號](admin.md#管理員帳號)操作。
 4. 重建容器，沒有使用後台時省略 `-f deploy/compose.admin.yaml`。**不可使用 `start`**，它不會套用步驟 1 的設定，提醒可能立即送出：
 
@@ -92,7 +92,7 @@ rm deploy/.env.restore-test
    確認 `/api/status` 的 `warnings` 有 `NOTIFICATION_ISOLATED`，再到後台重新撤銷不應恢復的權限。
 5. 逐頁查詢 `/api/reminders?status=Pending&status=Unknown`，用[REST API](api.md#呼叫範例)取消已處理的提醒。隔離期間仍可查詢、取消，不能新增或改期。
 6. 換到其他主機時，匯入對應的[通知金鑰](notifications.md#通知金鑰)。
-7. 移除 `NextCueX__NotificationIsolation`，再執行一次步驟 4 的命令，並在後台確認目的地與測試。憑證在備份之後換過時，請換上目前的內容。
+7. 移除 `NextCueX__NotificationIsolation`，再執行一次步驟 4 的命令，並在後台確認目的地、「摘要排程」與測試。憑證在備份之後換過時，請換上目前的內容。
 8. 確認無誤後才恢復外部入口。
 
 `--replace` 會將換下的資料庫移到 `/data/replaced/`，不會刪除，可取出後依[還原演練](#還原演練)查看：
@@ -132,7 +132,7 @@ git pull
 | 0.7.1 或更早 | 另有 `NextCueX__Clients__*` | `NextCueX__CloudflareTeam` |
 
 1. 保留原設定再升級。服務會先備份再匯入一次，設定有誤時拒絕啟動。
-2. 確認各客戶端可用；有通知設定時，在後台測試連線並匯出[通知金鑰](notifications.md#通知金鑰)。
+2. 確認各客戶端可用；有通知設定時，在後台測試連線並匯出[通知金鑰](notifications.md#通知金鑰)。`NextCueX__Summary__*` 在後台儲存過「摘要排程」之後才可移除。
 3. 刪除已移入的設定，重建容器後再確認一次。
 
 升級時沒有 `NextCueX__Ntfy__*` 會視為停用通知，之後須由後台設定。
@@ -152,6 +152,7 @@ scripts/admin.sh restore "$backup" --replace
 
 - 0.9.0 起：依[還原](#還原)開啟通知隔離，以 `"${dc[@]}" up -d --wait --no-build` 啟動並核對權限與提醒。
 - 0.8.0 或更早：不支援通知隔離或透過 Cloudflare Access 發送。先移除 `NextCueX__Ntfy__*` 與 `NextCueX__Summary__*` 停用通知，核對權限後以 `"${dc[@]}" up -d --wait --no-build` 啟動。
+- 回到 0.11.1 或更早的版本時，舊版不會檢查 Token 的期限，備份之後才到期、停用、重設或刪除的 Token 可能再次有效。開放外部入口前，先在後台停用或重設不應恢復的客戶端。
 - 回到 0.7.1 或更早的版本時，先移除升級後已撤銷的客戶端，否則會再次有效。
 
 ## 由 TODO.md 匯入
@@ -191,6 +192,37 @@ scripts/admin.sh import --commit < TODO.md     # 備份後匯入
 - 沒有值的欄位整個省略。標題中的直線寫成 `\|`。
 - 只有 `Done` 使用 `[x]`，且必須有 `completed`。其他狀態都用 `[ ]`。
 - `Someday` 不可有期限。
+
+## 容量評估
+
+用假資料估算長期使用後的速度、記憶體與容量，**在開發主機執行，不會連到正式服務**。需先[安裝 Chromium](../README.md#開發)，比較基準時另需 `jq`：
+
+```bash
+scripts/benchmark-growth.sh                                          # 三組規模，約 25 分鐘，大多在等待限流額度
+scripts/benchmark-growth.sh --size small                             # 只跑一組，約 8 分鐘
+scripts/benchmark-growth.sh --baseline artifacts/benchmarks/<檔名>.json   # 與先前的報告比較
+```
+
+| 規模 | 待辦 | 歷程 | 投遞 |
+|---|---:|---:|---:|
+| `small` | 1,000 | 1,000 | 1,000 |
+| `medium` | 10,000 | 10,000 | 10,000 |
+| `large` | 10,000 | 100,000 | 100,000 |
+
+- `medium` 與 `large` 的待辦內容相同，差別只在歷程與投遞。請求紀錄隨寫入次數增加，實際筆數列在報告。
+- 資料由 `--seed` 決定，預設固定。評估期間請勿執行其他高負載工作，也不要啟停 Docker 容器，網路變動會使瀏覽器斷線（`ERR_NETWORK_CHANGED`）而失敗。
+- 報告寫入 `artifacts/benchmarks/`，不含待辦內容、憑證與主機名稱。檔名帶 `-incomplete` 或退出碼不為 0 代表結果無效，不可作為基準。
+
+**判讀**
+
+- p50 是一般情況，p95 是較慢的情況，各取 30 次。手機項目由觸發算到清單與提醒都更新，其餘是單次請求，兩者不可互相比較。
+- 硬體、執行環境、瀏覽器、種子、資料或量測方法不同時，報告只列出差異，不比較數值。
+- 單次變慢不代表退步。請在同一台主機重跑三輪，三輪都超出基準範圍且方向一致時，才檢查查詢計畫與多餘的請求。
+- 手機頁的樣本若集中在相差約 150 毫秒的幾個值，代表請求在等資料庫的寫入鎖，與資料量無關。連續多個樣本一起變慢則多半是主機忙碌，請重跑。
+- 業務時間固定，因此不含正式服務每秒一次的最近存取寫入。
+- 報告列出量測前後的主機負載，明顯偏高時請重跑。
+- 記憶體包含測試框架，不等於正式容器的用量。未完成的事項占 35%，遠多於一般使用，用來找出瓶頸，不代表日常速度。
+- 請求紀錄用來避免重複寫入，至少保留 30 天。報告只提供容量依據，不會清除任何資料。
 
 ## 清除誤存的機密
 

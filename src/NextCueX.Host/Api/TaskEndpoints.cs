@@ -27,6 +27,19 @@ public static class TaskEndpoints
                 _ => throw TodoException.Invalid("range 須為 day 或 week。"),
             }, ct));
 
+        // 只供手機頁使用，MCP 不提供，AI 看到的內容才不會改變。
+        read.MapGet("/workspace/tasks", (TaskService tasks, CancellationToken ct, string? view, int page = 1, int pageSize = 50) =>
+            tasks.ListViewAsync(view switch
+            {
+                "review" => WorkspaceView.Review,
+                "overdue" => WorkspaceView.Overdue,
+                "projects" => WorkspaceView.Projects,
+                _ => throw TodoException.Invalid("view 須為 review、overdue 或 projects。"),
+            }, page, pageSize, ct));
+
+        read.MapGet("/review", (TaskService tasks, CancellationToken ct, string? rule, string? project, int page = 1, int pageSize = 50) =>
+            tasks.ReviewAsync(new(rule is null ? null : ParseName<ReviewRule>(rule, "rule"), project, page, pageSize), ct));
+
         write.MapPost("/tasks", async (CreateTask body, TaskService tasks, ClaimsPrincipal user, CancellationToken ct) =>
         {
             var result = await tasks.CreateAsync(body, user.Identity!.Name!, ct);
@@ -40,7 +53,7 @@ public static class TaskEndpoints
 
     // 只接受列舉名稱。Enum.TryParse 會接受任意數字，因此另外比對名稱。
     internal static T ParseName<T>(string text, string field) where T : struct, Enum =>
-        Enum.GetNames<T>().Contains(text) ? Enum.Parse<T>(text) : throw TodoException.Invalid($"{field} 不是有效的狀態。");
+        Enum.GetNames<T>().Contains(text) ? Enum.Parse<T>(text) : throw TodoException.Invalid($"{field} 不是有效的值。");
 
     // 只接受 yyyy-MM-dd，避免依主機語系解讀成其他日期。
     internal static DateOnly? ParseDate(string? text, string field) =>

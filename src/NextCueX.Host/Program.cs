@@ -34,7 +34,11 @@ builder.Services.AddAuthentication(TokenAuthentication.SchemeName)
     .AddScheme<AuthenticationSchemeOptions, TokenAuthentication>(TokenAuthentication.SchemeName, null)
     .AddCloudflareAccess();
 if (portal is not null)
+{
     builder.Services.AddAdminSession();
+    builder.Services.AddSingleton(services => new AdminRuntime(LocalTime.Now(services.GetRequiredService<TimeProvider>()).Utc, portal.Certificate.NotAfter.ToUniversalTime()));
+    builder.Services.AddScoped<AdminOverview>();
+}
 builder.Services.AddAuthorization();
 builder.Services.AddRateLimits();
 builder.Services.AddExceptionHandler<ErrorHandler>();
@@ -45,12 +49,21 @@ builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadReq
 
 var app = builder.Build();
 var (paths, clock) = (app.Services.GetRequiredService<StoragePaths>(), app.Services.GetRequiredService<TimeProvider>());
-portal?.LogCertificate(app.Logger);
+if (portal is not null)
+{
+    portal.LogCertificate(app.Logger);
+    _ = app.Services.GetRequiredService<AdminRuntime>(); // 現在就建立，否則會記成第一次查看總覽的時間
+}
 var team = app.Services.GetRequiredService<CloudflareTeam>(); // 設定有誤時，在建立資料庫與開始監聽前就停止
 var isolated = app.Services.GetRequiredService<NotificationOptions>().Isolated;
+// 舊開關只在後台尚未儲存過摘要排程時使用，此時內容有誤也要在任何寫入之前就停止。
+var summaries = app.Services.GetRequiredService<Lazy<SummaryDefaults>>();
+var summariesSaved = SqliteSummaryStore.IsSaved(paths);
+if (!summariesSaved)
+    _ = summaries.Value;
 var protector = app.Services.GetRequiredService<ICredentialProtector>();
 // 隔離時不讀取通知設定、不解密，也不標記完成，日後解除時才會照常移轉。
-var channel = isolated ? null : LegacyNotifications.Read(paths, app.Configuration, protector, app.Services.GetRequiredService<NotificationOptions>());
+var channel = isolated ? null : LegacyNotifications.Read(paths, app.Configuration, protector, summaries);
 var imported = LegacyClients.Import(paths, clock, app.Configuration, allowEmpty: portal is not null);
 if (imported > 0)
     app.Logger.LogInformation("已將 {Count} 個 Client 匯入資料庫，之後以資料庫為準，請從部署設定移除 NextCueX:Clients", imported);
@@ -64,6 +77,8 @@ else if (channel?.Url is not null)
     app.Logger.LogInformation("已將通知設定移入資料庫，之後以資料庫為準，請從部署設定移除 NextCueX:Ntfy");
 else if (LegacyNotifications.IsConfigured(app.Configuration))
     app.Logger.LogWarning("部署設定仍有 NextCueX:Ntfy，但已不再使用，修改不會生效，請移除");
+if (summariesSaved && Notifications.HasSummarySwitches(app.Configuration))
+    app.Logger.LogWarning("部署設定仍有 NextCueX:Summary，但摘要排程已改由後台管理，修改不會生效，請移除");
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<NextCueXDbContext>();
@@ -95,18 +110,18 @@ app.UseWebPage(); // 須在驗證與限流之前，載入頁面才不會占用�
 app.UseAuthentication();
 app.UseRateLimiter(); // 須在驗證之後，才能依客戶端分別計算
 app.UseAuthorization();
-app.UseLastAccess(); // 須在授權之後，被拒絕的請求才不會更新時間
+app.UseMiddleware<LastAccess>(); // 須在授權之後，被拒絕的請求才不會更新時間
 app.MapGet("/health", () => "OK").DisableRateLimiting();
 app.MapTasks();
 app.MapReminders();
-app.MapGet("/api/status", async (BackupStore backups, NextCueXDbContext db, NotificationState notifications, CancellationToken ct) =>
+app.MapGet("/api/status", async (BackupStore backups, NextCueXDbContext db, NotificationState notifications, TimeProvider clock, CancellationToken ct) =>
 {
     var (backup, copied) = backups.LastSuccess();
     var warnings = backups.Warnings();
     if (isolated)
         warnings = [.. warnings, "NOTIFICATION_ISOLATED"];
     return new ServiceStatus(typeof(Program).Assembly.GetName().Version!.ToString(3), backup, copied,
-        await notifications.IsEnabledAsync(ct) && await NotificationDispatcher.IsFailingAsync(db, ct) ? [.. warnings, "NOTIFICATION_FAILING"] : warnings);
+        await notifications.IsEnabledAsync(ct) && (await DeliveryDiagnostics.ListFailingAsync(db, LocalTime.Now(clock).Utc, ct)).Count > 0 ? [.. warnings, "NOTIFICATION_FAILING"] : warnings);
 }).RequireAuthorization();
 app.MapMcp("/mcp").RequireAuthorization();
 if (portal is not null)

@@ -1,7 +1,10 @@
 import { api, onUnauthorized, session } from './js/api.js';
 import { renderClients } from './js/clients.js';
+import { renderDeliveries } from './js/deliveries.js';
 import { renderNotifications } from './js/notifications.js';
-import { renderAccount, renderHistory, renderLogin, renderOverview, renderSetup } from './js/pages.js';
+import { renderOverview } from './js/overview.js';
+import { renderAccount, renderHistory, renderLogin, renderSetup } from './js/pages.js';
+import { renderSummaries } from './js/summaries.js';
 import { $, dismiss, el, notify } from './js/ui.js';
 
 const nav = $('nav');
@@ -21,11 +24,13 @@ async function render() {
   if (!state.signedIn) (state.setupRequired ? renderSetup : renderLogin)(page, signedIn);
   else if (link.hash === '#history') await renderHistory(page);
   else if (link.hash === '#notifications') await renderNotifications(page, render);
+  else if (link.hash === '#summaries') await renderSummaries(page, render);
+  else if (link.hash === '#deliveries') await renderDeliveries(page);
+  else if (link.hash === '#overview') top.push(await renderOverview(page));
   else if (link.hash === '#account') renderAccount(page, () => leave('密碼已更新，請以新密碼登入。'));
   else {
     list = await api('GET', '/clients');
-    if (link.hash === '#overview') await renderOverview(page, list);
-    else top.push(renderClients(page, list, state, render));
+    top.push(renderClients(page, list, state, render));
   }
   if (mine !== turn) return list;
   nav.hidden = logout.hidden = !state.signedIn;

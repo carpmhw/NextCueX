@@ -37,7 +37,7 @@ ntfy 可能是內建的，也可能獨立執行並與其他服務共用。以 `d
 | `src/NextCueX.Infrastructure` | EF Core 與 SQLite、遷移、備份還原、匯入、通知送出 |
 | `src/NextCueX.Host` | REST（`Api`）、MCP（`Mcp`）、驗證與限流（`Security`）、背景排程、管理命令與後台（`Administration`）、手機頁（`wwwroot`）、後台頁面（`adminroot`） |
 | `tests/NextCueX.Tests` | 單元、整合、MCP 合約與瀏覽器測試 |
-| `deploy`、`scripts` | Compose 設定、管理腳本與部署驗收 |
+| `deploy`、`scripts` | Compose 設定、管理腳本、部署驗收與容量評估 |
 | `evals` | AI 對話評測腳本，只有 `*.py` 納入版控 |
 | `guides` | 使用說明：後台、Portainer 部署、手機提醒、手機頁與遠端連線、維運、API |
 | `brand` | 品牌圖示。`chatgpt/icon*.png` 會嵌入 Host，更新方式見 [brand/README.md](brand/README.md) |
@@ -103,7 +103,7 @@ PR 會執行建置與測試，目標為 `main` 時另跑部署驗收。
 
 **Client 與後台**
 
-- Client 以資料庫為唯一來源，`NextCueX:Clients` 只在首次啟動匯入一次。每次請求都查資料庫，不可加入快取，否則撤銷會延後生效。
+- Client 以資料庫為唯一來源，`NextCueX:Clients` 只在首次啟動匯入一次。每次請求都查資料庫，不可加入快取，否則撤銷會延後生效。`LastAccess` 記下的時間只用來省略同一秒內重複的更新，不可作為 Client 是否有效的依據。
 - Token 只存雜湊，明文只在建立或重設的回應出現一次。重送的回應、請求紀錄與操作紀錄都不可包含。
 - 通知設定以資料庫為唯一來源，`NextCueX:Ntfy` 只移入一次。每次請求與每筆投遞都重新讀取，不可加入快取或在啟動時保存。
 - 通知憑證加密保存，金鑰放在獨立目錄，不可放進資料庫、備份或日誌。缺少金鑰時拒絕啟動，不自動建立新的，也不自動清除憑證，只能由主機命令 `reset-notifications` 清除。目的地改變時須重填憑證，舊值不可送往新的主機。
@@ -143,6 +143,7 @@ PR 會執行建置與測試，目標為 `main` 時另跑部署驗收。
 - 通知的啟停與切換使用 `TestApp.Configure()`，不要以修改環境設定後重新啟動代替。
 - 外部服務使用 `FakeNtfy` 與 `FakeCloudflare`，測試不連線到外部。
 - 寫入後重新讀取 API 或資料庫，核對實際儲存的內容，不只檢查回應。
+- 容量評估放在 `tests/NextCueX.Tests/Growth`，一般測試只用縮小的資料驗證工具本身。改變假資料時遞增 `GrowthData.Version`，改變計時方式或操作時遞增 `GrowthMeasure.Version`，舊報告才不會被直接比較。完整負載只由 `scripts/benchmark-growth.sh` 執行，不可與其他測試同時進行。
 
 ## 文件與規格
 

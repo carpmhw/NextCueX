@@ -53,18 +53,19 @@ public sealed class ReminderService(ITaskStore store, NotificationState notifica
         var (from, before) = LocalTime.RangeUtc(query.From, query.To);
         var (items, total) = await store.SearchRemindersAsync(query, from, before, ct);
         var hints = await store.ListUnscheduledHintsAsync(ct);
-        var (_, today) = LocalTime.Now(clock);
-        return new([.. items.Select(i => ReminderView.From(i.Reminder, i.TaskTitle, [.. i.Deliveries.Select(DeliveryView.From)]))],
+        var (now, today) = LocalTime.Now(clock);
+        return new([.. items.Select(i => ReminderView.From(i.Reminder, i.TaskTitle, [.. i.Deliveries.Select(d => DeliveryView.From(d, now))]))],
             total, query.Page, query.PageSize,
             [.. hints.Select(t => new UnscheduledHint(t.Id, t.Title, t.RemindHint!, t.RemindHintRecordedOn))], today, LocalTime.Weekday(today));
     }
 
-    // 列出最近 100 筆投遞紀錄，包含早報、週報與漏送通知。日期以排定時間計算。
+    // 列出最近 100 筆投遞紀錄，包含各種摘要與漏送通知。日期以排定時間計算。
     public async Task<IReadOnlyList<DeliveryView>> ListDeliveriesAsync(
         IReadOnlyList<DeliveryStatus>? statuses, DateOnly? from, DateOnly? to, CancellationToken ct)
     {
         var (start, before) = LocalTime.RangeUtc(from, to);
-        return [.. (await store.ListDeliveriesAsync(statuses, start, before, 100, ct)).Select(DeliveryView.From)];
+        var (now, _) = LocalTime.Now(clock);
+        return [.. (await store.ListDeliveriesAsync(statuses, start, before, 100, ct)).Select(d => DeliveryView.From(d, now))];
     }
 
     // 執行可安全重送的寫入，並組成回應。

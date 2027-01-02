@@ -1,5 +1,11 @@
 using System.Net;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging.Abstractions;
 using NextCueX.Core;
+using NextCueX.Host;
+using NextCueX.Infrastructure;
 
 namespace NextCueX.Tests;
 
@@ -216,7 +222,8 @@ public class ClientServiceTests
             var error = await Assert.ThrowsAsync<TodoException>(() => app.Manage(stale));
             Assert.Equal((TodoErrorKind.Conflict, "VERSION_CONFLICT"), (error.Kind, error.Code));
         }
-        Assert.Equal(first.Client, await app.Client("Claude"));
+        var current = await app.Client("Claude");
+        Assert.Equal((first.Client.Version, first.Client.Name, first.Client.Access, first.Client.Enabled), (current.Version, current.Name, current.Access, current.Enabled));
         await Expect(HttpStatusCode.OK, app.As(TestApp.Claude));
         var reused = await Assert.ThrowsAsync<TodoException>(() => app.Manage(c => c.UpdateAsync(id, new("r1", 2, "其他名稱"), default)));
         Assert.Equal("REQUEST_ID_REUSED", reused.Code);
@@ -286,11 +293,114 @@ public class ClientServiceTests
     }
 
     [Fact]
+    public async Task 同一秒已記錄存取後_並行讀取不等待其他寫入()
+    {
+        using var app = new TestApp();
+        await using var mcp = await TestApp.Mcp(app.Http);
+        await Expect(HttpStatusCode.OK, app.Http);
+        using var writer = app.Hold();
+        using var transaction = writer.BeginTransaction(); // 立即取得寫入鎖，直到測試結束
+        var reads = Enumerable.Range(0, 10).Select(_ => Read(app.Http)).ToArray();
+        var tool = mcp.CallToolAsync("list_tasks").AsTask();
+        await Task.WhenAll([.. reads, tool]).WaitAsync(TimeSpan.FromSeconds(10)); // 搶鎖的請求會等 30 秒
+        Assert.All(await Task.WhenAll(reads), response => Assert.Equal(HttpStatusCode.OK, response.StatusCode));
+        Assert.NotEqual(true, (await tool).IsError);
+        Assert.Equal(new DateTime(2026, 12, 22, 1, 0, 0, DateTimeKind.Utc), (await app.Client("chatgpt")).LastAccessAtUtc);
+        Assert.DoesNotContain("無法更新最近存取時間", app.Logs.Text);
+    }
+
+    [Fact]
+    public async Task 該秒尚未記錄時_同時到達的請求只有一個負責更新()
+    {
+        using var app = new TestApp();
+        using var writer = app.Hold();
+        using var transaction = writer.BeginTransaction();
+        var reads = Enumerable.Range(0, 10).Select(_ => Read(app.Http)).ToArray();
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var done = 0;
+        await foreach (var _ in Task.WhenEach(reads).WithCancellation(limit.Token))
+            if (++done == 9)
+                break;
+        _ = Assert.Single(reads, read => !read.IsCompleted); // 只有負責更新的請求在等寫入鎖
+        transaction.Rollback();
+        Assert.All(await Task.WhenAll(reads), response => Assert.Equal(HttpStatusCode.OK, response.StatusCode));
+        Assert.Equal(new DateTime(2026, 12, 22, 1, 0, 0, DateTimeKind.Utc), (await app.Client("chatgpt")).LastAccessAtUtc);
+    }
+
+    [Fact]
+    public async Task 各_Client_與各秒分別記錄最近存取時間()
+    {
+        using var app = new TestApp();
+        var (first, next) = (new DateTime(2026, 12, 22, 1, 0, 0, DateTimeKind.Utc), new DateTime(2026, 12, 22, 1, 0, 1, DateTimeKind.Utc));
+        await Expect(HttpStatusCode.OK, app.Http);
+        await Expect(HttpStatusCode.OK, app.As(TestApp.Claude));
+        Assert.Equal((first, first), ((await app.Client("chatgpt")).LastAccessAtUtc, (await app.Client("claude")).LastAccessAtUtc));
+        app.Clock.Now = app.Clock.Now.AddSeconds(1);
+        await Expect(HttpStatusCode.OK, app.Http);
+        Assert.Equal((next, first), ((await app.Client("chatgpt")).LastAccessAtUtc, (await app.Client("claude")).LastAccessAtUtc));
+    }
+
+    [Fact]
+    public async Task 剛存取過的_Client_在同一秒撤銷_仍立即拒絕且不更新時間()
+    {
+        using var app = new TestApp();
+        var created = await Create(app, new("r1", "平板", ClientAuth.Bearer));
+        var tablet = app.WithToken(created.Token);
+        foreach (var (http, name, revoke) in new (HttpClient, string, Func<Task>)[]
+        {
+            (app.As(TestApp.Claude), "claude", () => SetEnabled(app, "claude", false)),
+            (tablet, "平板", async () => await app.Manage(clients => clients.ResetTokenAsync(created.Client.Id, new(TestApp.NewId(), created.Client.Version), default))),
+        })
+        {
+            await Expect(HttpStatusCode.OK, http);
+            var before = (await app.Client(name)).LastAccessAtUtc;
+            Assert.NotNull(before);
+            await revoke();
+            await Expect(HttpStatusCode.Unauthorized, http);
+            app.Clock.Now = app.Clock.Now.AddSeconds(1); // 同一秒本來就不會再更新，換到下一秒才能確認被拒絕的請求沒有記錄
+            await Expect(HttpStatusCode.Unauthorized, http);
+            Assert.Equal(before, (await app.Client(name)).LastAccessAtUtc);
+        }
+        await Expect(HttpStatusCode.OK, app.As(TestApp.Viewer));
+        await app.Remove("viewer");
+        await Expect(HttpStatusCode.Unauthorized, app.As(TestApp.Viewer));
+    }
+
+    [Fact]
     public async Task 無法更新最近存取時間時仍可使用待辦()
     {
         using var app = new TestApp();
         app.Execute("CREATE TRIGGER fail BEFORE UPDATE ON Clients BEGIN SELECT RAISE(ABORT, 'full'); END");
         await Expect(HttpStatusCode.OK, app.Http);
         Assert.Contains("無法更新最近存取時間", app.Logs.Text);
+        Assert.Null((await app.Client("chatgpt")).LastAccessAtUtc);
+
+        // 排除後，同一秒的下一個請求就會補記
+        app.Execute("DROP TRIGGER fail");
+        await Expect(HttpStatusCode.OK, app.Http);
+        Assert.Equal(new DateTime(2026, 12, 22, 1, 0, 0, DateTimeKind.Utc), (await app.Client("chatgpt")).LastAccessAtUtc);
+    }
+
+    [Fact]
+    public async Task 記錄途中請求取消_同一秒的下一個請求會補記()
+    {
+        using var app = new TestApp();
+        var id = (await app.Client("chatgpt")).Id;
+        await using var db = Database.Context(app.DatabasePath);
+        var store = new SqliteClientStore(db, new(() => throw new InvalidOperationException()));
+        var middleware = new LastAccess(_ => Task.CompletedTask, NullLogger<LastAccess>.Instance);
+
+        // 已通過授權的請求，canceled 為 true 時代表對方已中斷連線
+        Task Request(bool canceled)
+        {
+            var context = new DefaultHttpContext { RequestAborted = new(canceled), User = new(new ClaimsIdentity([new(ClaimTypes.NameIdentifier, $"{id}")])) };
+            context.SetEndpoint(new(null, new(new AuthorizeAttribute()), null));
+            return middleware.InvokeAsync(context, store, app.Clock);
+        }
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Request(canceled: true));
+        Assert.Null((await app.Client("chatgpt")).LastAccessAtUtc);
+        await Request(canceled: false);
+        Assert.Equal(new DateTime(2026, 12, 22, 1, 0, 0, DateTimeKind.Utc), (await app.Client("chatgpt")).LastAccessAtUtc);
     }
 }

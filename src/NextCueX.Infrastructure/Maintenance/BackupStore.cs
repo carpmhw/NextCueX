@@ -7,6 +7,9 @@ namespace NextCueX.Infrastructure;
 
 public sealed record BackupFile(string Path, DateTime CreatedAtUtc, string Label);
 
+/// <summary>已完成的備份份數與最近時間。時間為 null 代表沒有紀錄，LastCopiedAtUtc 為 null 也可能是未啟用異機備份。</summary>
+public sealed record BackupReport(int Count, DateTime? LastBackupAtUtc, DateTime? LastCopiedAtUtc);
+
 /// <summary>
 /// 備份檔的建立、列出與輪替。最後成功時間直接取自檔名，不另外記錄：
 /// 只有通過檢查的檔案才會取得正式檔名，因此失敗時不會被誤認為成功。
@@ -52,8 +55,28 @@ public sealed partial class BackupStore(StoragePaths paths, TimeProvider clock)
     }
 
     // 由新到舊列出備份。
-    public IReadOnlyList<BackupFile> List() =>
-        [.. FindFiles("*.db")
+    public IReadOnlyList<BackupFile> List() => Parse(FindFiles("*.db"));
+
+    // 讀取備份狀態。與 List 不同，目錄無法讀取時會拋出，讓總覽能與「沒有備份」分開。
+    public BackupReport Inspect()
+    {
+        string[] files;
+        try
+        {
+            files = Directory.GetFiles(paths.Backups, "*.db");
+        }
+        catch (DirectoryNotFoundException)
+        {
+            files = []; // 尚未建立過備份
+        }
+        var copied = File.GetLastWriteTimeUtc(Path.Combine(paths.Backups, CopyMarker)); // 不存在時為 1601 年。File.Exists 會把沒有權限也當成不存在
+        var backups = Parse(files);
+        return new(backups.Count, backups.FirstOrDefault()?.CreatedAtUtc, copied.Year > 1601 ? copied : null);
+    }
+
+    // 由檔名取得建立時間，略過不是備份的檔案，由新到舊排列。
+    static IReadOnlyList<BackupFile> Parse(string[] files) =>
+        [.. files
             .Select(path => (path, match: NamePattern().Match(Path.GetFileName(path))))
             .Where(f => f.match.Success)
             .Select(f => new BackupFile(f.path, DateTime.ParseExact(f.match.Groups[1].Value, "yyyyMMdd'T'HHmmss'Z'",
@@ -101,8 +124,14 @@ public sealed partial class BackupStore(StoragePaths paths, TimeProvider clock)
     // 超過 48 小時未成功時的警告代碼。異機備份為選用，曾經送達過才監控，用來發現排程中斷。
     public IReadOnlyList<string> Warnings()
     {
-        var limit = clock.GetUtcNow().UtcDateTime.AddHours(-48);
         var (backup, copied) = LastSuccess();
+        return FindWarnings(clock.GetUtcNow().UtcDateTime, backup, copied);
+    }
+
+    // 依最近時間判斷警告，日誌、/api/status 與系統總覽共用。
+    public static IReadOnlyList<string> FindWarnings(DateTime nowUtc, DateTime? backup, DateTime? copied)
+    {
+        var limit = nowUtc.AddHours(-48);
         return
         [
             .. backup is null || backup < limit ? ["BACKUP_STALE"] : Array.Empty<string>(),

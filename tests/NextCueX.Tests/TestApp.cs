@@ -66,6 +66,7 @@ public sealed class TestApp : IDisposable
 
     readonly string _directory = Directory.CreateTempSubdirectory("nextcuex-test-").FullName;
     readonly int? _port;
+    readonly bool _quiet;
     WebApplicationFactory<Program>? _factory;
 
     public TestClock Clock { get; } = new();
@@ -84,6 +85,9 @@ public sealed class TestApp : IDisposable
 
     /// <summary>監聽實際的連接埠並開放手機頁，供瀏覽器連線。重新啟動時沿用同一個埠。</summary>
     public static TestApp ForBrowser() => new(FreePort());
+
+    /// <summary>與手機頁相同，但不收集日誌。逐筆保存所有等級的日誌會拖慢服務並占用記憶體，使量測失真。</summary>
+    public static TestApp ForBenchmark() => new(FreePort(), quiet: true);
 
     /// <summary>另外啟用後台的 HTTPS 入口並建立管理員。憑證由測試自行簽發，網域與手機頁相同。</summary>
     public static TestApp ForAdmin()
@@ -145,15 +149,9 @@ public sealed class TestApp : IDisposable
     void EnableAdmin(bool initialize)
     {
         _adminPort = FreePort();
-        var (certificate, key) = (Path.Combine(_directory, "admin.crt"), Path.Combine(_directory, "admin.pem"));
-        using var rsa = System.Security.Cryptography.RSA.Create(2048);
-        var request = new System.Security.Cryptography.X509Certificates.CertificateRequest($"CN={PageHost}", rsa,
-            System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1);
-        using (var signed = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1)))
-            File.WriteAllText(certificate, signed.ExportCertificatePem());
-        File.WriteAllText(key, rsa.ExportPkcs8PrivateKeyPem());
         AdminSettings = [("NextCueX:Admin:Host", PageHost), ("NextCueX:Admin:Port", $"{_adminPort}"), ("NextCueX:Admin:AllowedSources", "127.0.0.1;192.168.0.0/16"),
-            ("NextCueX:Admin:CertificateFile", certificate), ("NextCueX:Admin:KeyFile", key)];
+            ("NextCueX:Admin:CertificateFile", Path.Combine(_directory, "admin.crt")), ("NextCueX:Admin:KeyFile", Path.Combine(_directory, "admin.pem"))];
+        Certify(Clock.Now.AddYears(1));
         Settings = [.. Settings, .. AdminSettings];
         Release();
         if (initialize)
@@ -162,6 +160,17 @@ public sealed class TestApp : IDisposable
             Assert.True(code == 0, output);
         }
         Restart(ChatGpt, Claude, Viewer, Phone);
+    }
+
+    /// <summary>簽發在指定時刻到期的後台憑證，重新啟動後使用。到期日依測試時鐘決定，結果才不會隨執行日期改變。</summary>
+    public void Certify(DateTimeOffset expires)
+    {
+        using var rsa = System.Security.Cryptography.RSA.Create(2048);
+        var request = new System.Security.Cryptography.X509Certificates.CertificateRequest($"CN={PageHost}", rsa,
+            System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1);
+        using var signed = request.CreateSelfSigned(Clock.Now.AddYears(-1), expires);
+        File.WriteAllText(Path.Combine(_directory, "admin.crt"), signed.ExportCertificatePem());
+        File.WriteAllText(Path.Combine(_directory, "admin.pem"), rsa.ExportPkcs8PrivateKeyPem());
     }
 
     /// <summary>以指定網域連到後台或公開的連接埠，保留 Cookie，並接受測試簽發的憑證。</summary>
@@ -182,9 +191,9 @@ public sealed class TestApp : IDisposable
     }
 
     /// <summary>以指定的埠啟動，另加入手機專用的客戶端。</summary>
-    TestApp(int port)
+    TestApp(int port, bool quiet = false)
     {
-        _port = port;
+        (_port, _quiet) = (port, quiet);
         // 不指定時會沿用 appsettings.json 的埠，與正在執行的服務相撞。
         Settings = [("Urls", $"http://localhost:{port}"), ("NextCueX:AllowedHosts", $"localhost;{PageHost}"), ("NextCueX:AllowedOrigins", PageUrl)];
         Http = Start([ChatGpt, Claude, Viewer, Phone]);
@@ -250,6 +259,17 @@ public sealed class TestApp : IDisposable
         bool? access = null, string? id = null, string? secret = null) => Notify(async service =>
         await service.UpdateAsync(new(NewId(), (await service.GetAsync(default)).Version, enabled, url, topic, token, access, id, secret), default));
 
+    /// <summary>儲存摘要排程，自動附上目前的版本，未提供的報別維持原值。</summary>
+    public Task<SummarySettingsView> Schedule(SummaryPlan? daily = null, SummaryPlan? weekly = null, SummaryPlan? evening = null) => Notify(async service =>
+        await service.UpdateSummariesAsync(new(NewId(), (await service.GetSummariesAsync(default)).Version, daily, weekly, evening), default));
+
+    /// <summary>以目前時刻查詢各摘要的下一個時段，與後台呼叫相同的入口。</summary>
+    public async Task<NextSummaries> NextSummaries()
+    {
+        await using var scope = _factory!.Services.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<SummarySchedule>().GetNextSummariesAsync(LocalTime.Now(Clock).Utc, default);
+    }
+
     /// <summary>移除部署設定中的 Client 與通知後重新啟動，代表移轉完成後的正式環境。</summary>
     public void RestartMigrated()
     {
@@ -261,7 +281,7 @@ public sealed class TestApp : IDisposable
     public string KeyPath => Paths.Keys;
 
     /// <summary>依名稱取得目前的 Client 設定。</summary>
-    public async Task<ClientView> Client(string name) => (await Manage(clients => clients.ListAsync(default))).Items.Single(c => c.Name == name);
+    public async Task<ClientDetail> Client(string name) => (await Manage(clients => clients.ListAsync(default))).Items.Single(c => c.Name == name);
 
     /// <summary>刪除指定的 Client。</summary>
     public async Task Remove(string name)
@@ -304,8 +324,12 @@ public sealed class TestApp : IDisposable
             host.UseSetting("NextCueX:DatabasePath", DatabasePath);
             foreach (var (key, value) in settings)
                 host.UseSetting(key, value);
-            host.ConfigureLogging(logging => logging.ClearProviders().AddProvider(Logs).SetMinimumLevel(LogLevel.Trace)
-                .AddFilter<LogSink>(null, LogLevel.Trace));
+            host.ConfigureLogging(logging =>
+            {
+                logging.ClearProviders();
+                if (!_quiet)
+                    logging.AddProvider(Logs).SetMinimumLevel(LogLevel.Trace).AddFilter<LogSink>(null, LogLevel.Trace);
+            });
             host.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<TimeProvider>(Clock))
                 .Configure<JwtBearerOptions>(TokenAuthentication.CloudflareScheme, options => options.BackchannelHttpHandler = Cloudflare)
                 .AddHttpClient(Notifications.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => Ntfy));
@@ -407,6 +431,16 @@ public sealed class TestApp : IDisposable
 
     /// <summary>備份、匯入等主機工具使用的路徑，與服務相同。</summary>
     public StoragePaths Paths => new(DatabasePath, Path.Combine(_directory, "backups"));
+
+    /// <summary>等候啟動後的每日備份完成，之後的備份狀態才是固定的。</summary>
+    public async Task<BackupStore> BackedUp()
+    {
+        var store = new BackupStore(Paths, Clock);
+        for (var i = 0; i < 200 && store.List().Count == 0; i++)
+            await System.Threading.Tasks.Task.Delay(50);
+        Assert.NotEmpty(store.List());
+        return store;
+    }
 
     /// <summary>持有一條連線，代表服務正在使用資料庫。平行測試會清空共用的連線池，因此不能依賴服務本身的連線。</summary>
     public SqliteConnection Hold()

@@ -38,6 +38,12 @@ public interface IClientSession : IAsyncDisposable
     /// <summary>取得並追蹤通知設定。</summary>
     Task<NotificationChannel> GetNotificationsAsync(CancellationToken ct);
 
+    /// <summary>取得並追蹤摘要排程，從未儲存時加入部署設定的內容，隨這次異動一起寫入。</summary>
+    Task<SummarySettings> GetSummariesAsync(CancellationToken ct);
+
+    /// <summary>取得並追蹤指定類型仍會嘗試送出的投遞，包含正在送出的。</summary>
+    Task<IReadOnlyList<Delivery>> ListOpenDeliveriesAsync(IReadOnlyList<DeliveryKind> kinds, CancellationToken ct);
+
     /// <summary>將異動、紀錄與請求結果一起提交。</summary>
     Task CommitAsync(AuditEntry entry, RequestRecord request, CancellationToken ct);
 }

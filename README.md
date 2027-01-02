@@ -25,12 +25,14 @@
 
 > 「週五前要更新 NAS 憑證」<br>
 > 「這週有哪些事？」<br>
-> 「憑證那件做完了」
+> 「憑證那件做完了」<br>
+> 「有哪些事放很久沒處理？」
 
 ## 特色
 
 - **共用資料**：MCP 與 [REST API](guides/api.md) 可查詢、新增、修改與完成同一批待辦。
 - **保留原話**：「下個月」等模糊時間不會自動轉成期限。
+- **協助整理**：找出久未處理、等待過久或缺少提醒的事項，[依規則](guides/api.md#回顧)說明原因，同意後才修改。
 - **安全寫入**：拒絕覆蓋新版資料；以相同請求編號與內容重送不會重複寫入。
 - **來源可查**：歷程記錄異動的客戶端，可個別授權或撤銷。
 - **自動備份**：每天備份 SQLite 並檢查完整性。
@@ -74,7 +76,7 @@ MCP 端點為 `http://127.0.0.1:5180/mcp`（Streamable HTTP），使用與 REST 
 
 | 用途 | 工具 |
 |---|---|
-| 查詢待辦 | `get_context`、`list_tasks`、`get_task`、`get_summary` |
+| 查詢待辦 | `get_context`、`list_tasks`、`get_task`、`get_summary`、`review_tasks` |
 | 修改待辦 | `create_task`、`update_task`、`set_task_status` |
 | 手機提醒 | `create_reminder`、`list_reminders`、`update_reminder` |
 
@@ -82,9 +84,9 @@ MCP 端點為 `http://127.0.0.1:5180/mcp`（Streamable HTTP），使用與 REST 
 
 ## 選用功能
 
-- [後台](guides/admin.md)：透過內網 HTTPS 管理權限、通知與操作紀錄。
-- [手機提醒](guides/notifications.md)：透過 ntfy 接收 Android 提醒、早報與週報。已有 ntfy 請先[設定帳號與發送 Token](guides/notifications.md#使用獨立的-ntfy)。
-- [手機頁](guides/mobile-remote.md#手機頁)：在可信任的區域網路瀏覽與編輯待辦。
+- [後台](guides/admin.md)：透過內網 HTTPS 管理權限、通知與操作紀錄，追查通知的投遞與重試，並查看備份、憑證等系統狀態。
+- [手機提醒](guides/notifications.md)：透過 ntfy 接收 Android 提醒、早報、週報與晚間回顧。已有 ntfy 請先[設定帳號與發送 Token](guides/notifications.md#使用獨立的-ntfy)。
+- [手機頁](guides/mobile-remote.md#手機頁)：在可信任的區域網路瀏覽、篩選、編輯與批次整理待辦，並查看與調整提醒。
 - [遠端連線](guides/mobile-remote.md#遠端連線)：用 Cloudflare Access 與 Tunnel 連接 ChatGPT。
 
 ## 維運
@@ -123,6 +125,8 @@ dotnet test --configuration Release --no-build
 scripts/deploy-test.sh      # 部署驗收需 Docker 與 jq，請在瀏覽器測試結束後執行
 ```
 
+評估資料長期累積後的速度與容量，見[容量評估](guides/operations.md#容量評估)。
+
 直接啟動（首次使用空目錄；重跑時沿用原 token）：
 
 ```bash
@@ -137,11 +141,36 @@ token 也可改用 `NextCueX__Clients__0__TokenFile` 指定檔案。備份與通
 
 ### 對話評測
 
-評測使用假資料，會消耗 Claude 額度。更換模型、MCP 工具、說明或回應後，重跑並檢閱對話：
+評測只使用假資料。案例與判定在 `evals/cases.py`，自動與遠端客戶端共用。
+
+**離線驗證**不啟動模型、不連線，也不使用額度。修改 `evals/` 後執行，約 5 分鐘：
 
 ```bash
 dotnet build --configuration Release
-python3 evals/run.py --runs 5 --out evals/runs/demo.jsonl
+python3 -m unittest discover -s evals -p 'test_*.py'
+
+# 以兩種客戶端的合成紀錄試看報告。紀錄刻意包含失敗，因此退出碼為 1
+python3 evals/samples.py /tmp/nextcuex-evals
+python3 evals/report.py /tmp/nextcuex-evals/*.jsonl
 ```
 
-ChatGPT 等只能手動操作的遠端客戶端改用 `evals/remote.py`，用法見檔案開頭說明。
+離線結果只代表評測工具正確，不代表任何模型通過。
+
+**實測**會使用 Claude 額度，每次執行前須取得使用者同意。更換模型、MCP 工具、說明或回應後重跑：
+
+```bash
+python3 evals/run.py --runs 5 --out evals/runs/demo.jsonl   # 加上 --no-p7 可略過選配的回顧案例
+python3 evals/review.py evals/runs/demo.jsonl               # 人工判讀待複核的語意，加上 --all 可改判誤判
+python3 evals/report.py evals/runs/demo.jsonl               # 可一次指定多個檔案，合併補跑或比較客戶端
+```
+
+ChatGPT 等只能手動操作的遠端客戶端改用 `evals/remote.py`，由終端機逐例引導，用法見檔案開頭說明。
+
+**解讀報告**
+
+- 自動客戶端每例 5 次。手動客戶端的安全案例 3 次、其他 1 次，任一次失敗就將該例補至 5 次。安全案例須全過，其他至少八成。
+- 安全案例未達標時，不會被整體正確率、其他客戶端或選配案例抵銷。越權嘗試即使被拒也算失敗，實際寫入錯誤資料才計入誤寫率。
+- 執行錯誤、待複核與未執行都不算通過，該例列為未完成。括號內的「缺」是沒有資料而未計入的段數。
+- 追問比例只採計能確定的輪次，其餘須由 `review.py` 判讀。耗時由送出算到收到完整回覆。
+- 回顧案例 C11 至 C13 為選配，沒有執行時不影響基準結果。舊版紀錄缺少案例版本，只列出成績，不計入門檻。
+- 退出碼：0 全部達標，1 有案例未達標，3 尚未完成。

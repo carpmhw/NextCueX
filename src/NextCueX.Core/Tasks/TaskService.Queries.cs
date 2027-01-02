@@ -9,10 +9,13 @@ public sealed partial class TaskService
     public TimeContext GetContext()
     {
         var (now, today) = LocalTime.Now(clock);
-        var monday = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
+        var monday = MondayOf(today);
         return new(TimeZoneInfo.ConvertTime(new DateTimeOffset(now), LocalTime.Default), LocalTime.Default.Id, today, LocalTime.Weekday(today),
             new(monday, monday.AddDays(6)), new(monday.AddDays(7), monday.AddDays(13)), Guid.NewGuid().ToString());
     }
+
+    // 當週的週一。換算日期與本週完成須採用相同的起點。
+    static DateOnly MondayOf(DateOnly date) => date.AddDays(-(((int)date.DayOfWeek + 6) % 7));
 
     // 讀取單筆，並附上目前版本供後續修改使用。
     public async Task<TaskResult> GetAsync(int id, CancellationToken ct)
@@ -41,8 +44,7 @@ public sealed partial class TaskService
     // 篩選並分頁。期限區間以服務時區的日期解讀。
     public async Task<TaskPage> SearchAsync(TaskQuery query, CancellationToken ct)
     {
-        if (query.Page is < 1 or > 1_000_000 || query.PageSize is < 1 or > 100)
-            throw TodoException.Invalid("page 須為 1 至 1000000，pageSize 須為 1 至 100。");
+        CheckPage(query.Page, query.PageSize);
         if (query.Keyword?.Contains('\0') == true)
             throw TodoException.Invalid("q 不可包含 NUL 字元。");
         if (query.DueFrom > query.DueTo)
@@ -52,5 +54,21 @@ public sealed partial class TaskService
             from, before, ct);
         var (now, today) = LocalTime.Now(clock);
         return new([.. items.Select(i => TaskView.From(i, now))], total, query.Page, query.PageSize, today, LocalTime.Weekday(today));
+    }
+
+    // 依單一條件列出未結束的待辦，不受摘要每筆只歸一組的限制。篩選與顯示使用同一時刻，跨越界線時才不會互相矛盾。
+    public async Task<TaskPage> ListViewAsync(WorkspaceView view, int page, int pageSize, CancellationToken ct)
+    {
+        CheckPage(page, pageSize);
+        var (now, today) = LocalTime.Now(clock);
+        var (items, total) = await store.ListViewAsync(view, now, today, page, pageSize, ct);
+        return new([.. items.Select(i => TaskView.From(i, now))], total, page, pageSize, today, LocalTime.Weekday(today));
+    }
+
+    // 清單與回顧共用的分頁界線。上限避免位移量溢位。
+    static void CheckPage(int page, int pageSize)
+    {
+        if (page is < 1 or > 1_000_000 || pageSize is < 1 or > 100)
+            throw TodoException.Invalid("page 須為 1 至 1000000，pageSize 須為 1 至 100。");
     }
 }

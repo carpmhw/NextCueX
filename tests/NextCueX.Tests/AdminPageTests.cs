@@ -1,14 +1,15 @@
 using System.Net;
 using Microsoft.Playwright;
+using NextCueX.Core;
 using static Microsoft.Playwright.Assertions;
 
 namespace NextCueX.Tests;
 
 /// <summary>以瀏覽器操作後台，並由 API 或資料庫核對實際結果。</summary>
-public sealed class AdminPageTests(Chromium chromium) : IClassFixture<Chromium>, IDisposable
+public sealed partial class AdminPageTests(Chromium chromium) : IClassFixture<Chromium>, IDisposable
 {
     static readonly string[] Scripts = ["/admin/theme.js", "/admin/app.js", "/admin/js/api.js", "/admin/js/ui.js", "/admin/js/clients.js",
-        "/admin/js/notifications.js", "/admin/js/pages.js"];
+        "/admin/js/notifications.js", "/admin/js/summaries.js", "/admin/js/deliveries.js", "/admin/js/overview.js", "/admin/js/pages.js"];
 
     readonly TestApp _app = TestApp.ForAdmin();
     readonly List<string> _errors = [];
@@ -16,11 +17,11 @@ public sealed class AdminPageTests(Chromium chromium) : IClassFixture<Chromium>,
     public void Dispose() => _app.Dispose();
 
     /// <summary>開啟後台，時鐘與服務一致。</summary>
-    async Task<IPage> Open(int width = 1280, string? script = null, string path = "/admin/", TestApp? app = null)
+    async Task<IPage> Open(int width = 1280, string? script = null, string path = "/admin/", TestApp? app = null, string zone = "Asia/Taipei", int height = 844)
     {
         var context = await chromium.Browser.NewContextAsync(new()
         {
-            ViewportSize = new() { Width = width, Height = 844 }, IgnoreHTTPSErrors = true, Locale = "zh-TW", TimezoneId = "Asia/Taipei",
+            ViewportSize = new() { Width = width, Height = height }, IgnoreHTTPSErrors = true, Locale = "zh-TW", TimezoneId = zone,
         });
         context.SetDefaultTimeout(5000);
         await context.GrantPermissionsAsync(["clipboard-read", "clipboard-write"]);
@@ -42,9 +43,9 @@ public sealed class AdminPageTests(Chromium chromium) : IClassFixture<Chromium>,
     }
 
     /// <summary>登入，等到清單出現。</summary>
-    async Task<IPage> Login(int width = 1280, string? script = null)
+    async Task<IPage> Login(int width = 1280, string? script = null, string zone = "Asia/Taipei", int height = 844)
     {
-        var page = await Open(width, script);
+        var page = await Open(width, script, zone: zone, height: height);
         await SubmitLogin(page);
         await Expect(Row(page, "chatgpt")).ToBeVisibleAsync();
         return page;
@@ -84,7 +85,7 @@ public sealed class AdminPageTests(Chromium chromium) : IClassFixture<Chromium>,
         await SubmitLogin(page);
         await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Client 管理" })).ToBeVisibleAsync();
         await FitsWidth(page);
-        foreach (var name in new[] { "總覽", "通知設定", "操作紀錄", "帳號設定" })
+        foreach (var name in new[] { "總覽", "通知設定", "摘要排程", "投遞診斷", "操作紀錄", "帳號設定" })
         {
             await Link(page, name).ClickAsync();
             await Expect(page.GetByRole(AriaRole.Heading, new() { Name = name, Level = 1 })).ToBeVisibleAsync();
@@ -452,7 +453,7 @@ public sealed class AdminPageTests(Chromium chromium) : IClassFixture<Chromium>,
         var page = await Login();
         await Link(page, "總覽").ClickAsync();
         var totals = page.Locator(".totals");
-        await Expect(totals).ToHaveTextAsync("全部 Client4啟用中4已停用0可寫入3");
+        await Expect(totals).ToHaveTextAsync("全部 Client4啟用中4已停用0可寫入3唯讀1");
         await Expect(page.Locator("main")).ToContainTextAsync("最近存取：chatgpt，2 分鐘前");
 
         await Link(page, "Client 管理").ClickAsync();
@@ -462,7 +463,7 @@ public sealed class AdminPageTests(Chromium chromium) : IClassFixture<Chromium>,
         await Expect(Row(page, "chatgpt")).ToContainTextAsync("已停用");
         await Access(TestApp.ChatGpt.Token);
         await Link(page, "總覽").ClickAsync();
-        await Expect(totals).ToHaveTextAsync("全部 Client4啟用中3已停用1可寫入2");
+        await Expect(totals).ToHaveTextAsync("全部 Client4啟用中3已停用1可寫入2唯讀1");
         await Expect(page.Locator(".entry").First).ToContainTextAsync("停用「chatgpt」");
 
         await new AdminSession(_app).Login("wrong-password", HttpStatusCode.BadRequest);
@@ -733,5 +734,525 @@ public sealed class AdminPageTests(Chromium chromium) : IClassFixture<Chromium>,
         await InDialog(page, "傳送測試通知").ClickAsync();
         await Expect(Result(page)).ToContainTextAsync("已接受");
         Assert.Single(_app.Ntfy.Received);
+    }
+
+    /// <summary>準備投遞紀錄：早報第四次才成功，提醒逾三次仍失敗。時鐘停在台北 2026-12-27（週日）09:10。</summary>
+    async Task PrepareDeliveries()
+    {
+        _app.Settings = [.. _app.Settings, ("NextCueX:Summary:Daily", "true")];
+        await _app.Configure(true, "http://ntfy", "todo", FakeNtfy.Token);
+        _app.Restart();
+        await _app.Send(HttpMethod.Post, "/api/reminders", new { requestId = "r1", taskId = await _app.Add("機密標題"), remindAt = "2026-12-27T09:00:00+08:00" }, HttpStatusCode.Created);
+        foreach (var (time, status) in new[]
+        {
+            ("08:00", HttpStatusCode.Forbidden), ("08:01", HttpStatusCode.GatewayTimeout), ("08:03", HttpStatusCode.TooManyRequests), ("08:07", HttpStatusCode.OK),
+            ("09:00", HttpStatusCode.InternalServerError), ("09:01", HttpStatusCode.InternalServerError), ("09:03", HttpStatusCode.Unauthorized),
+        })
+        {
+            (_app.Clock.Now, _app.Ntfy.Status) = (DateTimeOffset.Parse($"2026-12-27T{time}:00+08:00"), status);
+            await _app.Dispatch();
+        }
+        _app.Clock.Now = DateTimeOffset.Parse("2026-12-27T09:05:00+08:00");
+    }
+
+    static ILocator Delivery(IPage page, string kind) => page.Locator(".deliveries > li", new() { Has = page.Locator("b", new() { HasTextRegex = new($"^{kind}$") }) });
+
+    [Theory]
+    [InlineData(320)]
+    [InlineData(1280)]
+    public async Task 投遞診斷顯示現況_中斷_歷程與下次重試_不含待辦內容(int width)
+    {
+        await PrepareDeliveries();
+        var page = await Login(width);
+        await Link(page, "投遞診斷").ClickAsync();
+        var now = page.Locator("section", new() { Has = page.GetByRole(AriaRole.Heading, new() { Name = "目前狀況" }) });
+        await Expect(now).ToContainTextAsync("待送提醒1 筆");
+        await Expect(now).ToContainTextAsync("連續失敗1 筆已有 3 次以上未確認成功，仍待重試");
+        await Expect(now).ToContainTextAsync("最近一次 ntfy 接受12/27 08:07");
+        await Expect(now).ToContainTextAsync("最近一次結果未知12/27 08:01");
+        var outages = page.Locator("section", new() { Has = page.GetByRole(AriaRole.Heading, new() { Name = "觀測到的中斷" }) }).Locator("li");
+        await Expect(outages).ToHaveCountAsync(2);
+        await Expect(outages.Nth(0)).ToContainTextAsync("12/27 09:00尚未觀測到恢復確定未送出 3 次");
+        await Expect(outages.Nth(1)).ToContainTextAsync("12/27 08:007 分鐘後恢復確定未送出 2 次，結果未知 1 次");
+
+        await Expect(Delivery(page, "提醒")).ToContainTextAsync("連續失敗");
+        await Expect(Delivery(page, "提醒")).ToContainTextAsync("下次嘗試 12/27 09:07");
+        await Expect(Delivery(page, "早報")).ToContainTextAsync("嘗試 4 次，重試 3 次");
+        await Expect(Delivery(page, "早報")).Not.ToContainTextAsync("連續失敗");
+        await FitsWidth(page);
+
+        // 以鍵盤展開
+        await Delivery(page, "早報").Locator("summary").FocusAsync();
+        await page.Keyboard.PressAsync("Enter");
+        await Expect(Delivery(page, "早報").Locator(".attempts li")).ToHaveTextAsync([
+            new System.Text.RegularExpressions.Regex("第 1 次.*12/27 08:00.*確定未送出：驗證或授權遭拒"), new("第 2 次.*結果未知：伺服器回應錯誤"),
+            new("第 3 次.*確定未送出：請求過於頻繁"), new("第 4 次.*12/27 08:07.*ntfy 已接受")]);
+        await Expect(Delivery(page, "早報")).ToContainTextAsync("首次失敗 7 分鐘後，由 ntfy 接受");
+        await Delivery(page, "提醒").Locator("summary").ClickAsync();
+        await Expect(Delivery(page, "提醒")).ToContainTextAsync("這筆尚未觀測到恢復");
+        await FitsWidth(page);
+        var text = await page.Locator("main").InnerTextAsync();
+        Assert.DoesNotContain("機密", text);
+        Assert.DoesNotContain("http://ntfy", text);
+        Assert.DoesNotContain("已送達手機", text);
+        Assert.Empty(_errors);
+    }
+
+    [Fact]
+    public async Task 投遞診斷可篩選與換頁_日期留空為全部期間()
+    {
+        await PrepareDeliveries();
+        for (var i = 0; i < 60; i++)
+            _app.Execute($"INSERT INTO Deliveries (Key, Kind, ScheduledAtUtc, Status, Attempts) VALUES ('w{i}', 'Weekly', '2026-11-01T12:{i:00}:00Z', 'Sent', 1)");
+        var page = await Login();
+        await Link(page, "投遞診斷").ClickAsync();
+        await Expect(page.GetByText("共 2 筆，第 1 頁，共 1 頁")).ToBeVisibleAsync();
+        await Expect(page.GetByLabel("排定日期從")).ToHaveValueAsync("2026-12-21");
+        await Expect(page.GetByLabel("到", new() { Exact = true })).ToHaveValueAsync("2026-12-27");
+
+        await page.GetByLabel("最近失敗").SelectOptionAsync("請求過於頻繁");
+        await Button(page, "查詢").ClickAsync();
+        await Expect(page.GetByText("共 1 筆，第 1 頁，共 1 頁")).ToBeVisibleAsync();
+        await Expect(Delivery(page, "早報")).ToBeVisibleAsync();
+        await page.GetByLabel("最近失敗").SelectOptionAsync("全部");
+        await page.GetByLabel("排定日期從").FillAsync("");
+        await page.GetByLabel("到", new() { Exact = true }).FillAsync("");
+        await Button(page, "查詢").ClickAsync();
+        await Expect(page.GetByText("共 62 筆，第 1 頁，共 2 頁")).ToBeVisibleAsync();
+        await Expect(page.GetByRole(AriaRole.Row, new() { Name = "週報" }).GetByRole(AriaRole.Cell)).ToHaveTextAsync(["60", "0", "0", "0"]);
+        await Expect(Button(page, "上一頁")).ToBeDisabledAsync();
+        // 尚未送出的修改不影響換頁
+        await page.GetByLabel("類型").SelectOptionAsync("早報");
+        await Button(page, "下一頁").ClickAsync();
+        await Expect(page.GetByText("共 62 筆，第 2 頁，共 2 頁")).ToBeFocusedAsync();
+        await Expect(page.Locator(".deliveries > li")).ToHaveCountAsync(12);
+        await Delivery(page, "週報").First.Locator("summary").ClickAsync();
+        await Expect(Delivery(page, "週報").First).ToContainTextAsync("較早的 1 次嘗試沒有歷程");
+
+        await page.GetByLabel("狀態").SelectOptionAsync("未送出");
+        await Button(page, "查詢").ClickAsync();
+        await Expect(page.GetByText("沒有符合條件的投遞紀錄")).ToBeVisibleAsync();
+        Assert.Empty(_errors);
+    }
+
+    [Fact]
+    public async Task 投遞診斷在停用時標明暫停_查詢失敗時不留下舊結果()
+    {
+        await PrepareDeliveries();
+        await _app.Configure(enabled: false);
+        var page = await Login();
+        await Link(page, "投遞診斷").ClickAsync();
+        await Expect(page.GetByText("通知已停用，不會送出任何通知")).ToBeVisibleAsync();
+        await Expect(Delivery(page, "提醒")).ToContainTextAsync("已暫停重試");
+        await Expect(Delivery(page, "提醒")).Not.ToContainTextAsync("下次嘗試");
+
+        await page.RouteAsync("**/deliveries/stats*", route => route.AbortAsync());
+        await Button(page, "查詢").ClickAsync();
+        await Expect(page.GetByRole(AriaRole.Alert)).ToContainTextAsync("連不到服務");
+        await Expect(page.Locator(".deliveries")).ToHaveCountAsync(0);
+        await Expect(page.GetByText("目前狀況")).ToHaveCountAsync(0);
+        await page.UnrouteAsync("**/deliveries/stats*");
+        await Button(page, "查詢").ClickAsync();
+        await Expect(Delivery(page, "提醒")).ToBeVisibleAsync();
+    }
+
+    [Fact]
+    public async Task 投遞診斷在隔離時標明暫停_送出途中中斷的嘗試如實顯示()
+    {
+        await PrepareDeliveries();
+        _app.Ntfy.During = () => throw new InvalidOperationException("模擬程式終止");
+        _app.Clock.Now = DateTimeOffset.Parse("2026-12-27T09:07:00+08:00");
+        await Assert.ThrowsAsync<InvalidOperationException>(_app.Dispatch);
+        _app.Settings = [.. _app.Settings, ("NextCueX:NotificationIsolation", "true")];
+        _app.Restart();
+        var page = await Login();
+        await Link(page, "投遞診斷").ClickAsync();
+        await Expect(page.GetByText("通知隔離中，不會送出任何通知")).ToBeVisibleAsync();
+        await Expect(Delivery(page, "提醒")).ToContainTextAsync("已暫停重試");
+        await Delivery(page, "提醒").Locator("summary").ClickAsync();
+        await Expect(Delivery(page, "提醒").Locator(".attempts li").Last).ToContainTextAsync("尚未結算，可能正在送出，也可能已經中斷");
+        await Expect(Delivery(page, "提醒").Locator(".attempts li").Last).Not.ToContainTextAsync("結果未知");
+    }
+
+    [Fact]
+    public async Task 投遞診斷較早的請求失敗時_不影響較新的查詢結果()
+    {
+        await PrepareDeliveries();
+        for (var i = 0; i < 60; i++)
+            _app.Execute($"INSERT INTO Deliveries (Key, Kind, ScheduledAtUtc, Status, Attempts) VALUES ('w{i}', 'Weekly', '2026-12-26T12:{i:00}:00Z', 'Sent', 1)");
+        var page = await Login();
+        await Link(page, "投遞診斷").ClickAsync();
+        var release = new TaskCompletionSource();
+        await page.RouteAsync("**/deliveries?*page=2", async route => { await release.Task; await route.AbortAsync(); });
+        await Button(page, "下一頁").ClickAsync();
+        await page.GetByLabel("類型").SelectOptionAsync("早報");
+        await Button(page, "查詢").ClickAsync();
+        await Expect(page.GetByText("共 1 筆，第 1 頁，共 1 頁")).ToBeVisibleAsync();
+        var failed = new TaskCompletionSource();
+        page.RequestFailed += (_, _) => failed.TrySetResult();
+        release.SetResult();
+        await failed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await page.EvaluateAsync("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
+        await Expect(page.GetByRole(AriaRole.Alert)).ToHaveTextAsync("");
+        await Expect(page.GetByText("共 1 筆，第 1 頁，共 1 頁")).Not.ToBeFocusedAsync();
+    }
+
+    [Fact]
+    public async Task 投遞診斷載入後又有新的嘗試_展開時仍正確說明缺少的歷程()
+    {
+        await PrepareDeliveries();
+        _app.Execute("DELETE FROM DeliveryAttempts WHERE DeliveryId=2 AND Number=1"); // 代表升級前的嘗試
+        var page = await Login();
+        await Link(page, "投遞診斷").ClickAsync();
+        await Expect(Delivery(page, "提醒")).ToContainTextAsync("歷程不全");
+        (_app.Clock.Now, _app.Ntfy.Status) = (DateTimeOffset.Parse("2026-12-27T09:07:00+08:00"), HttpStatusCode.OK);
+        await _app.Dispatch();
+        await Delivery(page, "提醒").Locator("summary").ClickAsync();
+        await Expect(Delivery(page, "提醒").Locator(".attempts li")).ToHaveCountAsync(3);
+        await Expect(Delivery(page, "提醒")).ToContainTextAsync("較早的 1 次嘗試沒有歷程");
+        await Expect(Delivery(page, "提醒")).ToContainTextAsync("有紀錄的首次失敗 6 分鐘後");
+    }
+
+    /// <summary>登入並開啟摘要排程。</summary>
+    async Task<IPage> OpenSummaries(int width = 1280)
+    {
+        var page = await Login(width);
+        await Link(page, "摘要排程").ClickAsync();
+        await Expect(Button(page, "儲存排程")).ToBeVisibleAsync();
+        return page;
+    }
+
+    static ILocator Plan(IPage page, string kind) => page.GetByRole(AriaRole.Group, new() { Name = kind, Exact = true });
+    static ILocator Upcoming(IPage page, string kind) => page.Locator(".upcoming > div", new() { Has = page.Locator("dt", new() { HasTextRegex = new($"^{kind}$") }) });
+
+    [Theory]
+    [InlineData(320)]
+    [InlineData(1280)]
+    public async Task 摘要排程可設定_預告_預覽與試送_不顯示待辦內容(int width)
+    {
+        await _app.Configure(true, "http://ntfy", "todo", FakeNtfy.Token);
+        await _app.Add("機密標題", new { dueDate = "2026-12-22" });
+        var page = await OpenSummaries(width);
+        await Expect(page.Locator("form")).ToContainTextAsync("目前沿用部署設定");
+        await Expect(Upcoming(page, "早報")).ToContainTextAsync("未開啟");
+        var (daily, weekly, evening) = (Plan(page, "早報"), Plan(page, "週報"), Plan(page, "晚間回顧"));
+        await daily.GetByLabel("啟用早報").CheckAsync();
+        foreach (var day in new[] { "一", "二", "三", "四", "日" })
+            await daily.GetByLabel($"週{day}", new() { Exact = true }).UncheckAsync();
+        await daily.GetByLabel("週六、週日的時間").FillAsync("10:00");
+        await daily.GetByLabel("沒有事項時不傳送").CheckAsync();
+        await weekly.GetByLabel("啟用週報").CheckAsync();
+        await weekly.GetByLabel("每週").SelectOptionAsync("週五");
+        await evening.GetByLabel("啟用晚間回顧").CheckAsync();
+        await Button(page, "預覽").ClickAsync();
+        await Expect(page.GetByRole(AriaRole.Alert).Last).ToContainTextAsync("尚未儲存");
+
+        await Button(page, "儲存排程").ClickAsync();
+        await Expect(Status(page).First).ToContainTextAsync("已儲存");
+        await Expect(Button(page, "儲存排程")).ToBeFocusedAsync();
+        await Expect(page.Locator("form")).Not.ToContainTextAsync("目前沿用部署設定");
+        Assert.Equal("""1|{"enabled":true,"days":["Friday","Saturday"],"time":"08:00","weekendTime":"10:00","skipEmpty":true}|{"enabled":true,"days":["Friday"],"time":"20:00","skipEmpty":false}""",
+            _app.Sql<string>("SELECT Version || '|' || Daily || '|' || Weekly FROM SummarySettings"));
+        await Expect(Upcoming(page, "早報")).ToContainTextAsync("12/25 08:00（週五）");
+        await Expect(Upcoming(page, "週報")).ToContainTextAsync("12/25 20:00（週五）");
+        await Expect(Upcoming(page, "晚間回顧")).ToContainTextAsync("12/22 20:00（週二）");
+        await FitsWidth(page);
+
+        await page.GetByLabel("報別").SelectOptionAsync("晚間回顧");
+        await Button(page, "預覽").ClickAsync();
+        await Expect(Result(page)).ToContainTextAsync("模擬晚間回顧，期間 12/22，共 1 筆：當日到期未完成 1 筆");
+        Assert.Empty(_app.Ntfy.Requests);
+        await Button(page, "傳送模擬摘要").ClickAsync();
+        await Expect(Dialog(page)).ToContainTextAsync("「todo」");
+        await Expect(Dialog(page)).ToContainTextAsync("晚間回顧");
+        await InDialog(page, "取消").ClickAsync();
+        Assert.Empty(_app.Ntfy.Requests);
+        await Button(page, "傳送模擬摘要").ClickAsync();
+        await InDialog(page, "傳送模擬摘要").ClickAsync();
+        await Expect(Result(page)).ToContainTextAsync("不代表手機已收到");
+        Assert.StartsWith("【測試】晚間回顧", (string)Assert.Single(_app.Ntfy.Received)["title"]!);
+        Assert.DoesNotContain("機密", await page.ContentAsync());
+        Assert.DoesNotContain(FakeNtfy.Token, await page.ContentAsync());
+        await FitsWidth(page);
+
+        await Link(page, "操作紀錄").ClickAsync();
+        await Expect(page.Locator(".entry").Nth(0)).ToContainTextAsync("傳送模擬摘要「摘要排程」晚間回顧範例");
+        await Expect(page.Locator(".entry").Nth(1)).ToContainTextAsync("編輯「摘要排程」版本 1；早報：啟用，週五六");
+        Assert.Empty(_errors);
+    }
+
+    [Fact]
+    public async Task 摘要排程沒有選星期時指出位置_停用的報別不檢查()
+    {
+        var page = await OpenSummaries();
+        var daily = Plan(page, "早報");
+        foreach (var day in "一二三四五六日")
+            await daily.GetByLabel($"週{day}", new() { Exact = true }).UncheckAsync();
+        await daily.GetByLabel("啟用早報").CheckAsync();
+        await Button(page, "儲存排程").ClickAsync();
+        await Expect(daily.GetByLabel("週一", new() { Exact = true })).ToBeFocusedAsync();
+        await Expect(daily.GetByLabel("週一", new() { Exact = true })).ToHaveAccessibleDescriptionAsync("請至少選擇一天。");
+        Assert.Equal(0, _app.Sql<int>("SELECT COUNT(*) FROM SummarySettings"));
+        await daily.GetByLabel("啟用早報").UncheckAsync();
+        await Button(page, "儲存排程").ClickAsync();
+        await Expect(Status(page).First).ToContainTextAsync("已儲存");
+        await Expect(daily.GetByText("請至少選擇一天")).ToHaveCountAsync(0);
+        Assert.Empty(_errors);
+    }
+
+    [Fact]
+    public async Task 摘要排程的版本衝突不覆蓋_預告讀取失敗不影響設定()
+    {
+        await _app.Configure(true, "http://ntfy", "todo", FakeNtfy.Token);
+        var page = await Login();
+        await page.RouteAsync("**/summaries/next", route => route.AbortAsync());
+        await Link(page, "摘要排程").ClickAsync();
+        await Expect(page.GetByText("無法讀取下一次的時間")).ToBeVisibleAsync();
+        await Expect(page.Locator(".upcoming")).ToHaveCountAsync(0);
+        await page.UnrouteAsync("**/summaries/next");
+        await _app.Schedule(evening: new() { Enabled = true, Days = [DayOfWeek.Monday], Time = new(21, 0), SkipEmpty = false });
+        await Plan(page, "早報").GetByLabel("啟用早報").CheckAsync();
+        await Button(page, "儲存排程").ClickAsync();
+        await Expect(Status(page).First).ToContainTextAsync("沒有儲存");
+        await Expect(Plan(page, "晚間回顧").GetByLabel("啟用晚間回顧")).ToBeCheckedAsync();
+        await Expect(Plan(page, "早報").GetByLabel("啟用早報")).Not.ToBeCheckedAsync();
+        await Expect(Upcoming(page, "晚間回顧")).ToContainTextAsync("12/28 21:00（週一）");
+
+        await _app.Configure(topic: "changed"); // 目的地已改變時不試送
+        await Button(page, "傳送模擬摘要").ClickAsync();
+        await InDialog(page, "傳送模擬摘要").ClickAsync();
+        await Expect(Status(page).First).ToContainTextAsync("沒有傳送");
+        Assert.Empty(_app.Ntfy.Requests);
+    }
+
+    [Fact]
+    public async Task 摘要排程在通知停用與隔離時分別說明原因()
+    {
+        await _app.Configure(true, "http://ntfy", "todo", FakeNtfy.Token);
+        await _app.Schedule(new() { Enabled = true, Days = [DayOfWeek.Monday], Time = new(8, 0), SkipEmpty = true });
+        await _app.Configure(enabled: false);
+        var page = await OpenSummaries();
+        await Expect(page.GetByText("通知已停用，不會排定摘要")).ToBeVisibleAsync();
+        await Expect(Upcoming(page, "早報")).ToContainTextAsync("已暫停");
+        await Expect(Upcoming(page, "週報")).ToContainTextAsync("未開啟");
+        await Button(page, "預覽").ClickAsync();
+        await Expect(Result(page)).ToContainTextAsync("沒有任何事項。依設定略過空報，不會送出");
+        await Button(page, "傳送模擬摘要").ClickAsync();
+        await Expect(page.GetByRole(AriaRole.Alert).Last).ToContainTextAsync("通知已停用");
+
+        _app.Settings = [.. _app.Settings, ("NextCueX:NotificationIsolation", "true")];
+        _app.Restart();
+        page = await OpenSummaries();
+        await Expect(page.Locator("#page")).ToContainTextAsync("通知隔離中");
+        foreach (var control in new[] { Plan(page, "早報").GetByLabel("啟用早報"), Button(page, "儲存排程"), Button(page, "傳送模擬摘要") })
+            await Expect(control).ToBeDisabledAsync();
+        await Button(page, "預覽").ClickAsync();
+        await Expect(Result(page)).ToContainTextAsync("沒有任何事項");
+        Assert.Empty(_app.Ntfy.Requests);
+    }
+
+    [Fact]
+    public async Task 本期已處理時說明改由下一期開始_投遞診斷標明空報已略過()
+    {
+        await _app.Configure(true, "http://ntfy", "todo", FakeNtfy.Token);
+        await _app.Schedule(new() { Enabled = true, Days = [DayOfWeek.Tuesday], Time = new(9, 0), SkipEmpty = true });
+        await _app.Dispatch();
+        var page = await OpenSummaries();
+        await Plan(page, "早報").GetByLabel("週一至週五的時間").FillAsync("18:00");
+        await Button(page, "儲存排程").ClickAsync();
+        await Expect(Upcoming(page, "早報")).ToContainTextAsync("12/29 18:00（週二）這一期已經處理過，改由下一期開始");
+        await Link(page, "投遞診斷").ClickAsync();
+        await Expect(Delivery(page, "早報")).ToContainTextAsync("空報已略過");
+        await Expect(Delivery(page, "早報")).ToContainTextAsync("未送出");
+        await page.GetByLabel("類型").SelectOptionAsync("晚間回顧");
+        await Button(page, "查詢").ClickAsync();
+        await Expect(page.GetByText("沒有符合條件的投遞紀錄")).ToBeVisibleAsync();
+    }
+
+    [Fact]
+    public async Task 摘要排程預覽途中切換報別_不顯示前一種報別的結果()
+    {
+        var page = await OpenSummaries();
+        var release = new TaskCompletionSource();
+        await page.RouteAsync("**/summaries/Daily/preview", async route => { await release.Task; await route.ContinueAsync(); });
+        await Button(page, "預覽").ClickAsync();
+        await page.GetByLabel("報別").SelectOptionAsync("週報");
+        await page.RunAndWaitForResponseAsync(() => { release.SetResult(); return Task.CompletedTask; }, "**/summaries/Daily/preview");
+        await Expect(Button(page, "預覽")).ToBeEnabledAsync();
+        await Expect(Result(page)).ToHaveTextAsync("");
+        await Button(page, "預覽").ClickAsync();
+        await Expect(Result(page)).ToContainTextAsync("模擬週報，期間為下週 12/28–01/03");
+        Assert.Empty(_errors);
+    }
+
+    [Fact]
+    public async Task 模擬摘要的回應遺失時_重試不會再發布一次()
+    {
+        await _app.Configure(true, "http://ntfy", "todo", FakeNtfy.Token);
+        var page = await OpenSummaries();
+        var lost = true;
+        await page.RouteAsync("**/summaries/test-message", async route =>
+        {
+            if (!lost)
+            {
+                await route.ContinueAsync();
+                return;
+            }
+            lost = false;
+            await route.FetchAsync(new() { Url = route.Request.Url.Replace(TestApp.PageHost, "127.0.0.1"), Headers = Merge(await route.Request.AllHeadersAsync(), new Uri(_app.AdminUrl).Authority) });
+            await route.AbortAsync();
+        });
+        await Button(page, "傳送模擬摘要").ClickAsync();
+        await InDialog(page, "傳送模擬摘要").ClickAsync();
+        await Expect(Dialog(page).GetByRole(AriaRole.Alert)).ToContainTextAsync("連不到服務");
+        await InDialog(page, "傳送模擬摘要").ClickAsync();
+        await Expect(Result(page)).ToContainTextAsync("已接受");
+        Assert.Single(_app.Ntfy.Received);
+    }
+
+    [Theory]
+    [InlineData(320)]
+    [InlineData(1280)]
+    public async Task 投遞診斷分開顯示開始與尚未結算的次數_第三次還沒有結果時不列為連續失敗(int width)
+    {
+        await _app.Configure(true, "http://ntfy", "todo", FakeNtfy.Token);
+        await _app.Send(HttpMethod.Post, "/api/reminders", new { requestId = "r1", taskId = await _app.Add("備份"), remindAt = "2026-12-22T09:10:00+08:00" }, HttpStatusCode.Created);
+        _app.Ntfy.Down = true;
+        foreach (var minute in new[] { 10, 11 })
+        {
+            _app.Clock.Now = DateTimeOffset.Parse($"2026-12-22T09:{minute}:00+08:00");
+            await _app.Dispatch();
+        }
+        _app.Ntfy.Down = false;
+        _app.Clock.Now = DateTimeOffset.Parse("2026-12-22T09:13:00+08:00");
+        var page = await Login(width);
+        _app.Ntfy.LoseResponse = true;
+        _app.Ntfy.During = async () =>
+        {
+            await Link(page, "投遞診斷").ClickAsync();
+            await Expect(Delivery(page, "提醒")).ToContainTextAsync("嘗試 3 次，重試 2 次，其中 1 次尚未結算");
+            await Expect(Delivery(page, "提醒")).Not.ToContainTextAsync("連續失敗");
+            await Expect(page.Locator(".facts")).ToContainTextAsync("連續失敗沒有");
+            await Delivery(page, "提醒").Locator("summary").ClickAsync();
+            await Expect(Delivery(page, "提醒").Locator(".attempts li").Last).ToContainTextAsync("尚未結算");
+            await FitsWidth(page);
+        };
+        await _app.Dispatch();
+        await Button(page, "查詢").ClickAsync();
+        await Expect(Delivery(page, "提醒")).ToContainTextAsync("連續失敗");
+        await Expect(Delivery(page, "提醒")).ToContainTextAsync("結果未知");
+        await Expect(Delivery(page, "提醒")).Not.ToContainTextAsync("尚未結算");
+        await Expect(page.Locator(".facts")).ToContainTextAsync("1 筆已有 3 次以上未確認成功，仍待重試");
+        await FitsWidth(page);
+        Assert.Empty(_errors);
+    }
+
+    [Theory]
+    [InlineData(320)]
+    [InlineData(1280)]
+    public async Task 投遞診斷的摘要已過補送時間時_不顯示下次嘗試或暫停重試(int width)
+    {
+        await _app.Configure(true, "http://ntfy", "todo", FakeNtfy.Token);
+        await _app.Schedule(new() { Enabled = true, Days = [DayOfWeek.Tuesday], Time = new(9, 0), SkipEmpty = false },
+            evening: new() { Enabled = true, Days = [DayOfWeek.Tuesday], Time = new(9, 0), SkipEmpty = false });
+        _app.Clock.Now = DateTimeOffset.Parse("2026-12-22T12:50:00+08:00");
+        _app.Ntfy.During = () =>
+        {
+            _app.Ntfy.Status = _app.Ntfy.Received.Count == 1 ? HttpStatusCode.InternalServerError : HttpStatusCode.GatewayTimeout;
+            return Task.CompletedTask;
+        };
+        await _app.Dispatch();
+        _app.Clock.Now = DateTimeOffset.Parse("2026-12-22T13:00:00+08:00");
+        var page = await Login(width);
+        await Link(page, "投遞診斷").ClickAsync();
+        async Task Check()
+        {
+            foreach (var (kind, state) in new[] { ("早報", "等待送出"), ("晚間回顧", "結果未知") })
+            {
+                await Expect(Delivery(page, kind)).ToContainTextAsync(state);
+                await Expect(Delivery(page, kind)).ToContainTextAsync("已過補送時間，不再嘗試");
+                await Expect(Delivery(page, kind)).Not.ToContainTextAsync("下次嘗試");
+                await Expect(Delivery(page, kind)).Not.ToContainTextAsync("已暫停重試");
+            }
+            await FitsWidth(page);
+        }
+        await Check();
+        await _app.Configure(enabled: false);
+        await Button(page, "查詢").ClickAsync();
+        await Expect(page.GetByText("通知已停用，不會送出任何通知")).ToBeVisibleAsync();
+        await Check();
+        await _app.Configure(enabled: true);
+        await _app.Dispatch();
+        await Button(page, "查詢").ClickAsync();
+        await Expect(Delivery(page, "早報")).ToContainTextAsync("未送出");
+        await Expect(Delivery(page, "晚間回顧")).ToContainTextAsync("結果未知");
+        Assert.Equal(2, _app.Ntfy.Received.Count);
+        Assert.Empty(_errors);
+    }
+
+    /// <summary>投遞與嘗試的完整內容，用來確認預覽沒有寫入。</summary>
+    string DeliveryRows() => _app.Sql<string>("SELECT (SELECT group_concat(Key || Status || Attempts || ifnull(NextAttemptAtUtc, '-')) FROM Deliveries) || (SELECT COUNT(*) FROM DeliveryAttempts)");
+
+    [Theory]
+    [InlineData("報別關閉")]
+    [InlineData("通知停用")]
+    [InlineData("隔離")]
+    public async Task 空報預覽以條件說明_不宣稱會傳送_也不新增投遞(string reason)
+    {
+        await _app.Configure(true, "http://ntfy", "todo", FakeNtfy.Token);
+        SummaryPlan Plan(DayOfWeek day) => new() { Enabled = reason != "報別關閉", Days = [day], Time = new(20, 0), SkipEmpty = false };
+        await _app.Schedule(Plan(DayOfWeek.Friday), Plan(DayOfWeek.Friday), Plan(DayOfWeek.Friday));
+        if (reason == "通知停用")
+            await _app.Configure(enabled: false);
+        if (reason == "隔離")
+        {
+            _app.Settings = [.. _app.Settings, ("NextCueX:NotificationIsolation", "true")];
+            _app.Restart();
+        }
+        var page = await OpenSummaries(320);
+        foreach (var (kind, period) in new[] { ("早報", "期間 12/22"), ("週報", "期間為下週 12/28–01/03"), ("晚間回顧", "期間 12/22") })
+        {
+            await page.GetByLabel("報別").SelectOptionAsync(kind);
+            await Button(page, "預覽").ClickAsync();
+            await Expect(Result(page)).ToHaveTextAsync($"以台北今天（12/22）模擬{kind}，{period}，沒有任何事項。若報別與通知都已啟用且沒有隔離，空報會送出一則提示。");
+        }
+        await FitsWidth(page);
+        Assert.Empty(_app.Ntfy.Requests);
+        Assert.Equal(0, _app.Sql<int>("SELECT COUNT(*) FROM Deliveries"));
+        Assert.Empty(_errors);
+    }
+
+    [Fact]
+    public async Task 凌晨預覽以今天模擬_昨天待補送的摘要不受影響()
+    {
+        await _app.Configure(true, "http://ntfy", "todo", FakeNtfy.Token);
+        await _app.Add("機密標題", new { dueDate = "2026-12-22" });
+        await _app.Schedule(new() { Enabled = true, Days = [DayOfWeek.Tuesday], Time = new(23, 0), SkipEmpty = true },
+            weekly: new() { Enabled = true, Days = [DayOfWeek.Friday], Time = new(20, 0), SkipEmpty = true });
+        _app.Ntfy.Down = true;
+        _app.Clock.Now = DateTimeOffset.Parse("2026-12-23T01:00:00+08:00");
+        await _app.Dispatch();
+        _app.Ntfy.Down = false;
+        var before = DeliveryRows();
+        var page = await OpenSummaries();
+        await Expect(page.Locator("main")).ToContainTextAsync("不代表先前期別補送的內容");
+        await Button(page, "預覽").ClickAsync();
+        await Expect(Result(page)).ToHaveTextAsync("以台北今天（12/23）模擬早報，期間 12/23，共 1 筆：逾期 1 筆。空報偏好為略過。");
+        await page.GetByLabel("報別").SelectOptionAsync("週報");
+        await Button(page, "預覽").ClickAsync();
+        await Expect(Result(page)).ToContainTextAsync("期間為下週 12/28–01/03");
+        await _app.SetStatus(1, 1, "Done");
+        await page.GetByLabel("報別").SelectOptionAsync("早報");
+        await Button(page, "預覽").ClickAsync();
+        await Expect(Result(page)).ToHaveTextAsync("以台北今天（12/23）模擬早報，期間 12/23，沒有任何事項。依設定略過空報，不會送出。");
+        Assert.Empty(_app.Ntfy.Requests);
+        Assert.Equal(before, DeliveryRows());
+        Assert.DoesNotContain("機密", await page.ContentAsync());
+
+        await _app.SetStatus(1, 2, "Todo");
+        _app.Clock.Now = DateTimeOffset.Parse("2026-12-23T01:01:00+08:00");
+        await _app.Dispatch();
+        Assert.Equal(["早報 12/22 週二|【期間內到期】1 筆\n・機密標題"], _app.Ntfy.Messages);
+        Assert.Empty(_errors);
     }
 }

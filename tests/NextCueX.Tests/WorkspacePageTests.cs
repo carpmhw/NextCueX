@@ -26,7 +26,7 @@ public sealed class Chromium : IAsyncLifetime
 }
 
 /// <summary>以手機尺寸的瀏覽器操作真實服務，並由 API 或 MCP 核對實際儲存的內容。</summary>
-public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromium>, IDisposable
+public sealed partial class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromium>, IDisposable
 {
     readonly TestApp _app = TestApp.ForBrowser();
     readonly List<string> _errors = [];
@@ -74,11 +74,11 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
     }
 
     /// <summary>開啟頁面，時鐘與服務一致。</summary>
-    async Task<IPage> Open(int width = 390)
+    async Task<IPage> Open(int width = 390, string zone = "Asia/Taipei")
     {
         var context = await chromium.Browser.NewContextAsync(new()
         {
-            ViewportSize = new() { Width = width, Height = 844 }, HasTouch = true, IsMobile = true, Locale = "zh-TW", TimezoneId = "Asia/Taipei",
+            ViewportSize = new() { Width = width, Height = 844 }, HasTouch = true, IsMobile = true, Locale = "zh-TW", TimezoneId = zone,
         });
         context.SetDefaultTimeout(5000);
         var page = await context.NewPageAsync();
@@ -89,9 +89,9 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
     }
 
     /// <summary>輸入 token 登入，等到清單出現。</summary>
-    async Task<IPage> Login(int width = 390, TestClient? client = null)
+    async Task<IPage> Login(int width = 390, TestClient? client = null, string zone = "Asia/Taipei")
     {
-        var page = await Open(width);
+        var page = await Open(width, zone);
         await page.GetByLabel("Token").FillAsync((client ?? TestApp.Phone).Token);
         await Button(page, "登入").ClickAsync();
         await Expect(Tab(page, "今天")).ToBeVisibleAsync();
@@ -188,8 +188,11 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
         }
 
         await Check("今天", [.. groups["dueInPeriod"], .. groups["inProgress"], .. groups["waiting"]], groups["dueInPeriod"].Length);
-        await Check("逾期", groups["overdue"], groups["overdue"].Length);
-        await Check("待回顧", groups["review"], groups["review"].Length);
+        foreach (var (tab, view) in new[] { ("逾期", "overdue"), ("待回顧", "review") })
+        {
+            var list = await _app.Get($"/api/workspace/tasks?view={view}");
+            await Check(tab, [.. Ids(list["items"]!)], (int)list["total"]!);
+        }
         var inbox = await _app.Get("/api/tasks?status=Inbox");
         await Check("收件匣", [.. Ids(inbox["items"]!)], (int)inbox["total"]!);
         var open = await _app.Get("/api/tasks?status=Inbox&status=Todo&status=InProgress&status=Waiting&status=Someday");
@@ -197,7 +200,7 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
 
         await page.GetByRole(AriaRole.Searchbox).FillAsync("已完成");
         await Shows(page, []);
-        await page.GetByLabel("包含已完成").CheckAsync();
+        await FilterStatus(page).SelectOptionAsync("全部，含已結束");
         await Shows(page, [done]);
 
         await Tab(page, "逾期").ClickAsync();
@@ -241,11 +244,11 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
         await Button(page, "新增").ClickAsync();
         await Save(page).ClickAsync();
         await Expect(Sheet(page)).ToBeVisibleAsync(); // 標題必填
-        await page.GetByLabel("標題").FillAsync("<img src=x onerror=alert(1)> 買票");
+        await Sheet(page).GetByLabel("標題").FillAsync("<img src=x onerror=alert(1)> 買票");
         await page.GetByLabel("期限").FillAsync("2026-12-25");
         await page.GetByLabel("時刻").FillAsync("09:30");
-        await page.GetByLabel("專案").FillAsync("旅行");
-        await page.GetByLabel("備註").FillAsync("靠窗");
+        await Sheet(page).GetByLabel("專案").FillAsync("旅行");
+        await Sheet(page).GetByLabel("備註").FillAsync("靠窗");
         await page.GetByText("重要", new() { Exact = true }).ClickAsync();
         await Save(page).ClickAsync();
         await Expect(page.GetByRole(AriaRole.Status)).ToContainTextAsync("已新增");
@@ -267,7 +270,7 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
         var id = await _app.Add("報價單", new { dueDate = "2026-12-22", notes = "原備註" });
         var page = await Login();
         await Row(page, id).ClickAsync();
-        await page.GetByLabel("標題").FillAsync("報價單第二版");
+        await Sheet(page).GetByLabel("標題").FillAsync("報價單第二版");
         await _app.Patch(id, 1, new { dueDate = "2026-12-27", notes = "AI 備註" }, http: _app.As(TestApp.ChatGpt));
         await Save(page).ClickAsync();
 
@@ -278,7 +281,7 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
         Assert.Equal("報價單 2", $"{(await _app.Task(id))["title"]} {(await _app.Task(id))["version"]}");
 
         await Button(page, "重新讀取，放棄我的修改").ClickAsync();
-        await Expect(page.GetByLabel("標題")).ToHaveValueAsync("報價單");
+        await Expect(Sheet(page).GetByLabel("標題")).ToHaveValueAsync("報價單");
         await Expect(page.GetByLabel("期限")).ToHaveValueAsync("2026-12-27");
         Assert.Equal(2, (int)(await _app.Task(id))["version"]!);
     }
@@ -289,11 +292,11 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
         var id = await _app.Add("報價單", new { dueDate = "2026-12-22" });
         var page = await Login();
         await Row(page, id).ClickAsync();
-        await page.GetByLabel("標題").FillAsync("報價單第二版");
+        await Sheet(page).GetByLabel("標題").FillAsync("報價單第二版");
         await _app.Patch(id, 1, new { dueDate = "2026-12-27" });
         await Save(page).ClickAsync();
         await Button(page, "在最新內容上套用我的修改").ClickAsync();
-        await Expect(page.GetByLabel("標題")).ToHaveValueAsync("報價單第二版");
+        await Expect(Sheet(page).GetByLabel("標題")).ToHaveValueAsync("報價單第二版");
         await Save(page).ClickAsync();
         await Expect(Sheet(page)).ToBeHiddenAsync();
         var task = await _app.Task(id);
@@ -308,8 +311,8 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
         await Row(page, id).ClickAsync();
         await Expect(page.GetByLabel("時刻")).ToHaveValueAsync("18:00");
         await page.GetByLabel("時刻").FillAsync("");
-        await page.GetByLabel("備註").FillAsync("");
-        await page.GetByLabel("狀態").SelectOptionAsync("InProgress");
+        await Sheet(page).GetByLabel("備註").FillAsync("");
+        await Sheet(page).GetByLabel("狀態").SelectOptionAsync("InProgress");
         await Save(page).ClickAsync();
         await Expect(Sheet(page)).ToBeHiddenAsync();
 
@@ -343,7 +346,7 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
         await page.GetByLabel("期限").FillAsync("2026-12-22");
         await Save(page).ClickAsync();
         await Expect(Sheet(page).GetByRole(AriaRole.Alert)).ToContainTextAsync("「以後再說」不能有期限");
-        await page.GetByLabel("狀態").SelectOptionAsync("Todo");
+        await Sheet(page).GetByLabel("狀態").SelectOptionAsync("Todo");
         await Save(page).ClickAsync();
         await Expect(Sheet(page)).ToBeHiddenAsync();
         var task = await _app.Task(id);
@@ -352,7 +355,7 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
         await Tab(page, "今天").ClickAsync();
         await Row(page, id).ClickAsync();
         await page.GetByLabel("期限").FillAsync("");
-        await page.GetByLabel("狀態").SelectOptionAsync("Someday");
+        await Sheet(page).GetByLabel("狀態").SelectOptionAsync("Someday");
         await Save(page).ClickAsync();
         await Expect(Sheet(page)).ToBeHiddenAsync();
         Assert.Equal("Someday ", $"{(await _app.Task(id))["status"]} {(await _app.Task(id))["dueDate"]}");
@@ -375,10 +378,10 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
             await route.AbortAsync();
         });
         await Button(page, "新增").ClickAsync();
-        await page.GetByLabel("標題").FillAsync("買票");
+        await Sheet(page).GetByLabel("標題").FillAsync("買票");
         await Save(page).ClickAsync();
         await Expect(Sheet(page).GetByRole(AriaRole.Alert)).ToContainTextAsync("連不到服務");
-        await Expect(page.GetByLabel("標題")).ToHaveValueAsync("買票");
+        await Expect(Sheet(page).GetByLabel("標題")).ToHaveValueAsync("買票");
         await Save(page).ClickAsync();
         await Expect(Sheet(page)).ToBeHiddenAsync();
         Assert.Equal(1, (int)(await _app.Get("/api/tasks"))["total"]!);
@@ -391,7 +394,7 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
         foreach (var expected in new[] { "已新增", "已新增，可能和 #1 重複" })
         {
             await Button(page, "新增").ClickAsync();
-            await page.GetByLabel("標題").FillAsync("買票");
+            await Sheet(page).GetByLabel("標題").FillAsync("買票");
             await Save(page).ClickAsync();
             await Expect(page.GetByRole(AriaRole.Status)).ToHaveTextAsync(expected);
         }
@@ -405,8 +408,8 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
         var page = await Login();
         await page.RouteAsync("**/status", route => route.AbortAsync(), new() { Times = 1 });
         await Row(page, id).ClickAsync();
-        await page.GetByLabel("標題").FillAsync("週會");
-        await page.GetByLabel("狀態").SelectOptionAsync("Waiting");
+        await Sheet(page).GetByLabel("標題").FillAsync("週會");
+        await Sheet(page).GetByLabel("狀態").SelectOptionAsync("Waiting");
         await Save(page).ClickAsync();
         await Expect(Sheet(page).GetByRole(AriaRole.Alert)).ToContainTextAsync("連不到服務");
         await Save(page).ClickAsync();
@@ -462,13 +465,13 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
         var id = await _app.Add("會議", new { dueDate = "2026-12-22" });
         var page = await Login();
         await Row(page, id).ClickAsync();
-        await page.GetByLabel("標題").FillAsync("週會");
+        await Sheet(page).GetByLabel("標題").FillAsync("週會");
         await Button(page, "關閉").ClickAsync();
         await Expect(Sheet(page).GetByRole(AriaRole.Alert)).ToContainTextAsync("修改還沒儲存");
         await Button(page, "放棄修改").ClickAsync();
         await Expect(Sheet(page)).ToBeHiddenAsync();
         await Row(page, id).ClickAsync();
-        await Expect(page.GetByLabel("標題")).ToHaveValueAsync("會議");
+        await Expect(Sheet(page).GetByLabel("標題")).ToHaveValueAsync("會議");
         await Button(page, "關閉").ClickAsync();
         await Expect(Sheet(page)).ToBeHiddenAsync();
     }
@@ -479,7 +482,7 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
         var id = await _app.Add("會議", new { dueDate = "2026-12-22" });
         var page = await Login(client: TestApp.Viewer);
         await Row(page, id).ClickAsync();
-        await page.GetByLabel("標題").FillAsync("週會");
+        await Sheet(page).GetByLabel("標題").FillAsync("週會");
         await Save(page).ClickAsync();
         await Expect(Sheet(page).GetByRole(AriaRole.Alert)).ToContainTextAsync("只有讀取權限");
     }
@@ -514,7 +517,7 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
         var page = await Login();
         var release = await Hold(page, "**/api/tasks/*", "PATCH");
         await Row(page, id).ClickAsync();
-        await page.GetByLabel("標題").FillAsync("甲改");
+        await Sheet(page).GetByLabel("標題").FillAsync("甲改");
         await Save(page).ClickAsync();
         await Expect(Save(page)).ToHaveTextAsync("儲存中…");
         Assert.True(await page.Locator("#sheet .fields").EvaluateAsync<bool>("f => f.inert"));
@@ -534,12 +537,12 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
         var release = await Hold(page, $"**/api/tasks/{id}");
         await Row(page, id).ClickAsync();
         await Button(page, "新增").ClickAsync();
-        await page.GetByLabel("標題").FillAsync("打到一半");
+        await Sheet(page).GetByLabel("標題").FillAsync("打到一半");
         var late = page.WaitForResponseAsync($"**/api/tasks/{id}");
         release();
         await late;
         await page.WaitForTimeoutAsync(200);
-        await Expect(page.GetByLabel("標題")).ToHaveValueAsync("打到一半");
+        await Expect(Sheet(page).GetByLabel("標題")).ToHaveValueAsync("打到一半");
     }
 
     [Fact]
@@ -580,14 +583,14 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
         var page = await Login();
         await page.RouteAsync("**/api/tasks", async route => { await Reach(route); await route.AbortAsync(); }, new() { Times = 1 });
         await Button(page, "新增").ClickAsync();
-        await page.GetByLabel("標題").FillAsync("買牛奶");
+        await Sheet(page).GetByLabel("標題").FillAsync("買牛奶");
         await Save(page).ClickAsync();
         await Expect(Sheet(page).GetByRole(AriaRole.Alert)).ToContainTextAsync("連不到服務");
         await Button(page, "關閉").ClickAsync();
         await Button(page, "放棄修改").ClickAsync();
 
         await Button(page, "新增").ClickAsync();
-        await page.GetByLabel("標題").FillAsync("買牛奶");
+        await Sheet(page).GetByLabel("標題").FillAsync("買牛奶");
         await Save(page).ClickAsync();
         await Expect(Sheet(page)).ToBeHiddenAsync();
         Assert.Equal(2, (int)(await _app.Get("/api/tasks"))["total"]!);
@@ -611,9 +614,9 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
         var id = await _app.Add("會議", new { dueDate = "2026-12-22" });
         var page = await Login();
         await Row(page, id).ClickAsync();
-        await page.GetByLabel("標題").FillAsync("週會");
+        await Sheet(page).GetByLabel("標題").FillAsync("週會");
         await Button(page, "關閉").ClickAsync();
-        await page.GetByLabel("備註").FillAsync("補充");
+        await Sheet(page).GetByLabel("備註").FillAsync("補充");
         await Expect(Button(page, "放棄修改")).ToBeHiddenAsync();
         await Button(page, "關閉").ClickAsync();
         await Expect(Button(page, "放棄修改")).ToBeVisibleAsync();
@@ -654,15 +657,15 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
         var id = await _app.Add("報價單", new { dueDate = "2026-12-22" });
         var page = await Login();
         await Row(page, id).ClickAsync();
-        await page.GetByLabel("標題").FillAsync("報價單第二版");
-        await page.GetByLabel("狀態").SelectOptionAsync("Waiting");
+        await Sheet(page).GetByLabel("標題").FillAsync("報價單第二版");
+        await Sheet(page).GetByLabel("狀態").SelectOptionAsync("Waiting");
         await _app.SetStatus(id, 1, "Done");
         await Save(page).ClickAsync();
         await Button(page, "在最新內容上套用我的修改").ClickAsync();
         await Expect(page.GetByRole(AriaRole.Status)).ToContainTextAsync("狀態沒有套用，因為這筆已完成。其他修改已套用");
         await Expect(page.Locator("#sheet-title")).ToBeFocusedAsync();
-        await Expect(page.GetByLabel("標題")).ToHaveValueAsync("報價單第二版");
-        await Expect(page.GetByLabel("狀態")).ToHaveValueAsync("Done");
+        await Expect(Sheet(page).GetByLabel("標題")).ToHaveValueAsync("報價單第二版");
+        await Expect(Sheet(page).GetByLabel("狀態")).ToHaveValueAsync("Done");
     }
 
     [Fact]
@@ -691,9 +694,9 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
         await page.GetByLabel("Token").FillAsync(TestApp.Phone.Token);
         await Button(page, "登入").ClickAsync();
         await Button(page, "新增").ClickAsync();
-        await page.GetByLabel("標題").FillAsync("   ");
+        await Sheet(page).GetByLabel("標題").FillAsync("   ");
         await Save(page).ClickAsync();
-        Assert.Equal("請填寫標題。", await page.GetByLabel("標題").EvaluateAsync<string>("i => i.validationMessage"));
+        Assert.Equal("請填寫標題。", await Sheet(page).GetByLabel("標題").EvaluateAsync<string>("i => i.validationMessage"));
         Assert.Equal("9999-12-31", await page.GetByLabel("期限").GetAttributeAsync("max"));
         Assert.Equal("9999-12-31", await page.GetByLabel("回顧日").GetAttributeAsync("max"));
     }
@@ -727,7 +730,7 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
         var id = await _app.Add("報價單", new { dueDate = "2026-12-22" });
         var page = await Login();
         await Row(page, id).ClickAsync();
-        await page.GetByLabel("狀態").SelectOptionAsync("Waiting");
+        await Sheet(page).GetByLabel("狀態").SelectOptionAsync("Waiting");
         await _app.SetStatus(id, 1, "Done");
         await Save(page).ClickAsync();
         await Button(page, "在最新內容上套用我的修改").ClickAsync();
@@ -755,7 +758,7 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
             await (outcome == "斷線" ? route.AbortAsync() : route.ContinueAsync());
         });
         await Row(page, id).ClickAsync();
-        await page.GetByLabel("標題").FillAsync("甲改");
+        await Sheet(page).GetByLabel("標題").FillAsync("甲改");
         if (outcome == "衝突")
             await _app.Patch(id, 1, new { project = "工作" });
         await Save(page).ClickAsync();
@@ -824,7 +827,7 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
         var page = await Login();
         await page.RouteAsync("**/api/tasks/*", route => route.Request.Method == "PATCH" ? route.AbortAsync() : route.ContinueAsync());
         await Row(page, id).ClickAsync();
-        await page.GetByLabel("標題").FillAsync("週會");
+        await Sheet(page).GetByLabel("標題").FillAsync("週會");
         await Button(page, "關閉").ClickAsync();
         await Save(page).ClickAsync();
         await Expect(Sheet(page).GetByRole(AriaRole.Alert)).ToContainTextAsync("連不到服務");
@@ -842,7 +845,7 @@ public sealed class WorkspacePageTests(Chromium chromium) : IClassFixture<Chromi
             await route.FulfillAsync(new() { Status = 201, ContentType = "application/json", Body = "{\"task\":{" });
         }, new() { Times = 1 });
         await Button(page, "新增").ClickAsync();
-        await page.GetByLabel("標題").FillAsync("買票");
+        await Sheet(page).GetByLabel("標題").FillAsync("買票");
         await Save(page).ClickAsync();
         await Expect(Sheet(page).GetByRole(AriaRole.Alert)).ToContainTextAsync("沒收到完整的回應");
         await Save(page).ClickAsync();

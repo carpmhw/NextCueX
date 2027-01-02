@@ -88,6 +88,7 @@ public static class Maintenance
             foreach (var sql in new[]
             {
                 "DELETE FROM RequestRecords WHERE json_extract(ResponseJson, '$.task.id')=$id OR json_extract(ResponseJson, '$.reminder.taskId')=$id",
+                "DELETE FROM DeliveryAttempts WHERE DeliveryId IN (SELECT Id FROM Deliveries WHERE ReminderId IN (SELECT Id FROM Reminders WHERE TaskId=$id))",
                 "DELETE FROM Deliveries WHERE ReminderId IN (SELECT Id FROM Reminders WHERE TaskId=$id)",
                 "DELETE FROM Reminders WHERE TaskId=$id",
                 "DELETE FROM TaskEvents WHERE TaskId=$id",
