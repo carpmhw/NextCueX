@@ -37,7 +37,7 @@ ntfy 可能是內建的，也可能獨立執行並與其他服務共用。以 `d
 | `src/NextCueX.Infrastructure` | EF Core 與 SQLite、遷移、備份還原、匯入、通知送出 |
 | `src/NextCueX.Host` | REST（`Api`）、MCP（`Mcp`）、驗證與限流（`Security`）、背景排程、管理命令與後台（`Administration`）、手機頁（`wwwroot`）、後台頁面（`adminroot`） |
 | `tests/NextCueX.Tests` | 單元、整合、MCP 合約與瀏覽器測試 |
-| `deploy`、`scripts` | Compose 設定、管理腳本與部署驗收 |
+| `deploy`、`scripts` | Compose 設定、管理腳本、部署驗收與容量評估 |
 | `evals` | AI 對話評測腳本，只有 `*.py` 納入版控 |
 | `guides` | 使用說明：後台、Portainer 部署、手機提醒、手機頁與遠端連線、維運、API |
 | `brand` | 品牌圖示。`chatgpt/icon*.png` 會嵌入 Host，更新方式見 [brand/README.md](brand/README.md) |
@@ -143,6 +143,7 @@ PR 會執行建置與測試，目標為 `main` 時另跑部署驗收。
 - 通知的啟停與切換使用 `TestApp.Configure()`，不要以修改環境設定後重新啟動代替。
 - 外部服務使用 `FakeNtfy` 與 `FakeCloudflare`，測試不連線到外部。
 - 寫入後重新讀取 API 或資料庫，核對實際儲存的內容，不只檢查回應。
+- 容量評估放在 `tests/NextCueX.Tests/Growth`，一般測試只用縮小的資料驗證工具本身。改變假資料時遞增 `GrowthData.Version`，改變計時方式或操作時遞增 `GrowthMeasure.Version`，舊報告才不會被直接比較。完整負載只由 `scripts/benchmark-growth.sh` 執行，不可與其他測試同時進行。
 
 ## 文件與規格
 

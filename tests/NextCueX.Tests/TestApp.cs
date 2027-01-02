@@ -66,6 +66,7 @@ public sealed class TestApp : IDisposable
 
     readonly string _directory = Directory.CreateTempSubdirectory("nextcuex-test-").FullName;
     readonly int? _port;
+    readonly bool _quiet;
     WebApplicationFactory<Program>? _factory;
 
     public TestClock Clock { get; } = new();
@@ -84,6 +85,9 @@ public sealed class TestApp : IDisposable
 
     /// <summary>監聽實際的連接埠並開放手機頁，供瀏覽器連線。重新啟動時沿用同一個埠。</summary>
     public static TestApp ForBrowser() => new(FreePort());
+
+    /// <summary>與手機頁相同，但不收集日誌。逐筆保存所有等級的日誌會拖慢服務並占用記憶體，使量測失真。</summary>
+    public static TestApp ForBenchmark() => new(FreePort(), quiet: true);
 
     /// <summary>另外啟用後台的 HTTPS 入口並建立管理員。憑證由測試自行簽發，網域與手機頁相同。</summary>
     public static TestApp ForAdmin()
@@ -187,9 +191,9 @@ public sealed class TestApp : IDisposable
     }
 
     /// <summary>以指定的埠啟動，另加入手機專用的客戶端。</summary>
-    TestApp(int port)
+    TestApp(int port, bool quiet = false)
     {
-        _port = port;
+        (_port, _quiet) = (port, quiet);
         // 不指定時會沿用 appsettings.json 的埠，與正在執行的服務相撞。
         Settings = [("Urls", $"http://localhost:{port}"), ("NextCueX:AllowedHosts", $"localhost;{PageHost}"), ("NextCueX:AllowedOrigins", PageUrl)];
         Http = Start([ChatGpt, Claude, Viewer, Phone]);
@@ -320,8 +324,12 @@ public sealed class TestApp : IDisposable
             host.UseSetting("NextCueX:DatabasePath", DatabasePath);
             foreach (var (key, value) in settings)
                 host.UseSetting(key, value);
-            host.ConfigureLogging(logging => logging.ClearProviders().AddProvider(Logs).SetMinimumLevel(LogLevel.Trace)
-                .AddFilter<LogSink>(null, LogLevel.Trace));
+            host.ConfigureLogging(logging =>
+            {
+                logging.ClearProviders();
+                if (!_quiet)
+                    logging.AddProvider(Logs).SetMinimumLevel(LogLevel.Trace).AddFilter<LogSink>(null, LogLevel.Trace);
+            });
             host.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<TimeProvider>(Clock))
                 .Configure<JwtBearerOptions>(TokenAuthentication.CloudflareScheme, options => options.BackchannelHttpHandler = Cloudflare)
                 .AddHttpClient(Notifications.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => Ntfy));

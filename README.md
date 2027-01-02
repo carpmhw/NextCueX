@@ -125,6 +125,8 @@ dotnet test --configuration Release --no-build
 scripts/deploy-test.sh      # 部署驗收需 Docker 與 jq，請在瀏覽器測試結束後執行
 ```
 
+評估資料長期累積後的速度與容量，見[容量評估](guides/operations.md#容量評估)。
+
 直接啟動（首次使用空目錄；重跑時沿用原 token）：
 
 ```bash
