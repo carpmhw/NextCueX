@@ -110,7 +110,7 @@ app.UseWebPage(); // 須在驗證與限流之前，載入頁面才不會占用�
 app.UseAuthentication();
 app.UseRateLimiter(); // 須在驗證之後，才能依客戶端分別計算
 app.UseAuthorization();
-app.UseLastAccess(); // 須在授權之後，被拒絕的請求才不會更新時間
+app.UseMiddleware<LastAccess>(); // 須在授權之後，被拒絕的請求才不會更新時間
 app.MapGet("/health", () => "OK").DisableRateLimiting();
 app.MapTasks();
 app.MapReminders();
