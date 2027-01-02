@@ -31,12 +31,14 @@ modal.addEventListener('close', () => { if (!modal.open) modal.replaceChildren()
 // 顯示 token 時誤按 Esc 會再也看不到，因此只能以按鈕關閉。
 modal.addEventListener('cancel', event => { if (modal.getAttribute('closedby') === 'none') event.preventDefault(); });
 
-// 開啟對話框或替換內容。locked 為 true 時只能以內容中的按鈕關閉。
+// 開啟對話框或替換內容。沒有指定焦點時停在標題，內容較長時才不會一開啟就捲到按鈕。locked 為 true 時只能以內容中的按鈕關閉。
 export function show(title, nodes, locked = false) {
   modal.setAttribute('closedby', locked ? 'none' : 'closerequest');
-  modal.replaceChildren(el('h1', { id: 'heading' }, title), ...nodes);
+  modal.replaceChildren(el('h1', { id: 'heading', tabindex: -1 }, title), ...nodes);
   if (!modal.open) modal.showModal();
-  modal.querySelector('[autofocus]')?.focus();
+  const target = modal.querySelector('[autofocus]');
+  (target ?? $('#heading')).focus();
+  if (!target) modal.scrollTop = 0; // showModal 已先捲到第一個按鈕
 }
 
 // 關閉並立即移除內容，一次性的 token 才不會留在頁面。
@@ -52,10 +54,11 @@ export function dismiss() {
 }
 
 // 確認後才執行。預設停在取消，避免按 Enter 誤觸。失敗時留在原處，可直接重試。
-export function ask(title, description, run) {
+// nodes 為說明之後的補充內容或欄位，有時內容較長，改停在標題，矮螢幕才看得到開頭的警告。
+export function ask(title, description, run, ...nodes) {
   const error = el('p', { class: 'error', role: 'alert' });
   const confirm = button(title, () => busy(confirm, run, error), { class: 'danger' });
-  show(title, [el('p', {}, description), error, el('div', { class: 'actions' }, button('取消', close, { autofocus: true }), confirm)]);
+  show(title, [el('p', {}, description), ...nodes, error, el('div', { class: 'actions' }, button('取消', close, { autofocus: nodes.length === 0 }), confirm)]);
 }
 
 // 執行期間停用按鈕，避免重複送出。無法處理的錯誤顯示在 error。

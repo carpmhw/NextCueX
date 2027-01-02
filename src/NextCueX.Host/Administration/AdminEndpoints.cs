@@ -62,7 +62,7 @@ public static class AdminEndpoints
         });
         admin.MapPatch("/clients/{id:int}", (int id, UpdateClient body, ClientService clients, CancellationToken ct) => clients.UpdateAsync(id, body, ct));
         admin.MapPost("/clients/{id:int}/enabled", (int id, SetClientEnabled body, ClientService clients, CancellationToken ct) => clients.SetEnabledAsync(id, body, ct));
-        admin.MapPost("/clients/{id:int}/token", (int id, ConfirmClient body, ClientService clients, CancellationToken ct) => clients.ResetTokenAsync(id, body, ct));
+        admin.MapPost("/clients/{id:int}/token", (int id, ResetClientToken body, ClientService clients, CancellationToken ct) => clients.ResetTokenAsync(id, body, ct));
         admin.MapDelete("/clients/{id:int}", (int id, [FromBody] ConfirmClient body, ClientService clients, CancellationToken ct) => clients.DeleteAsync(id, body, ct));
         admin.MapGet("/notifications", (NotificationService notifications, CancellationToken ct) => notifications.GetAsync(ct));
         admin.MapPatch("/notifications", (UpdateNotifications body, NotificationService notifications, CancellationToken ct) => notifications.UpdateAsync(body, ct));

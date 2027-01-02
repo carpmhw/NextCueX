@@ -47,6 +47,7 @@ public class ClientSetupTests
         Assert.Equal("chatgpt,file,chatgpt-remote", app.Sql<string>("SELECT group_concat(Client) FROM (SELECT Client FROM TaskEvents ORDER BY Id)"));
         Assert.Equal("chatgpt|Bearer|ReadWrite,viewer|Bearer|ReadOnly,file|Bearer|ReadWrite,chatgpt-remote|Cloudflare|ReadWrite",
             app.Sql<string>("SELECT group_concat(Name || '|' || Auth || '|' || Access) FROM (SELECT * FROM Clients ORDER BY Id)"));
+        Assert.Equal(4, app.Sql<int>("SELECT COUNT(*) FROM Clients WHERE BearerCreatedAtUtc IS NULL AND RotatedAtUtc IS NULL AND ExpiresAtUtc IS NULL")); // 匯入時間不等於建立時間
         Assert.Equal("ImportClients|OK", app.Sql<string>("SELECT Action || '|' || Result FROM AuditEntries"));
         app.Stop();
         Assert.DoesNotContain("token-", RawFiles(app));

@@ -17,12 +17,14 @@ public static class ClientRules
         if (others.Any(c => c.NameKey == Client.Key(name)))
             throw Taken("CLIENT_NAME_TAKEN", "name 與其他 Client 重複，不分大小寫。");
 
+        var (purpose, device) = (CheckNote(settings.Purpose, "purpose"), CheckNote(settings.Device, "device"));
+
         var (audience, email) = (settings.Audience?.Trim() ?? "", settings.Email?.Trim() ?? "");
         var access = settings.Access ?? ClientAccess.ReadOnly;
         if (settings.Auth == ClientAuth.Bearer)
         {
             return audience.Length == 0 && email.Length == 0
-                ? new(name, ClientAuth.Bearer, access)
+                ? new(name, ClientAuth.Bearer, access, Purpose: purpose, Device: device)
                 : throw Invalid("CLIENT_AUTH_INVALID", "auth 為 Bearer 時不可設定 audience 與 email，請分成兩個 Client。");
         }
         if (settings.Auth != ClientAuth.Cloudflare)
@@ -37,7 +39,22 @@ public static class ClientRules
             throw Taken("CLIENT_AUDIENCE_TAKEN", "audience 已由其他 Client 使用。");
         if (!MailAddress.TryCreate(email, out var address) || address.Address != email)
             throw Invalid("CLIENT_EMAIL_INVALID", "email 為必填，須為一個完整的信箱。");
-        return new(name, ClientAuth.Cloudflare, access, audience, email);
+        return new(name, ClientAuth.Cloudflare, access, audience, email, purpose, device);
+    }
+
+    // 解析新 token 的期限，未提供時沒有期限。已過的時間多半是填錯，接受的話新 token 一產生就無法使用。
+    public static DateTime? CheckExpiry(string? expiresAt, DateTime nowUtc) =>
+        LocalTime.ParseInstant(expiresAt, "expiresAt") is { } at
+            ? at > nowUtc ? at : throw Invalid("CLIENT_EXPIRY_INVALID", "expiresAt 須晚於現在。")
+            : null;
+
+    // 整理備註，空白視為沒有填寫。
+    static string? CheckNote(string? note, string field)
+    {
+        var text = note?.Trim() ?? "";
+        return new StringInfo(text).LengthInTextElements > 100
+            ? throw Invalid($"CLIENT_{field.ToUpperInvariant()}_INVALID", $"{field} 最多 100 字。")
+            : text.Length == 0 ? null : text;
     }
 
     // 建立欄位內容不符規則的錯誤。

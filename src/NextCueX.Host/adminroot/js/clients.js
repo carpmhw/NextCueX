@@ -1,5 +1,5 @@
 import { write } from './api.js';
-import { $, ago, ask, busy, button, close, el, field, flag, notify, show } from './ui.js';
+import { $, ago, ask, busy, button, close, el, field, flag, fullTime, notify, show } from './ui.js';
 
 const AUTH = { Bearer: 'Bearer Token', Cloudflare: 'Cloudflare Access' };
 const ACCESS = { ReadOnly: '唯讀', ReadWrite: '讀寫' };
@@ -11,6 +11,9 @@ const FIELD_ERRORS = {
   CLIENT_AUDIENCE_INVALID: ['audience', '請填寫 Access 應用程式的 AUD。'],
   CLIENT_AUDIENCE_TAKEN: ['audience', '已有其他 Client 使用這個 AUD，每個 Client 須使用各自的應用程式。'],
   CLIENT_EMAIL_INVALID: ['email', '請填寫一個完整的信箱。'],
+  CLIENT_EXPIRY_INVALID: ['expiresAt', '到期時間須晚於現在。'],
+  CLIENT_PURPOSE_INVALID: ['purpose', '最多 100 字。'],
+  CLIENT_DEVICE_INVALID: ['device', '最多 100 字。'],
 };
 
 const mobile = matchMedia('(max-width: 990px)');
@@ -22,6 +25,17 @@ let loginAvailable;
 const label = (name, on) => el('span', { class: on ? 'on' : 'off' }, name);
 const stateOf = client => label(client.enabled ? '啟用中' : '已停用', client.enabled);
 const lastAccess = client => client.lastAccessAtUtc ? ago(client.lastAccessAtUtc) : '尚未存取';
+
+// 需要留意的狀態，依序為名稱、處理方式與樣式。是否符合由服務判斷。
+const hintsOf = client => [
+  client.expired && ['已到期', '這個 Token 已無法使用，須重設才能恢復存取。', 'error'],
+  client.expiringSoon && ['即將到期', '剩餘時間在 7 天以內，請安排時間重設 Token。', 'error'],
+  client.idle && ['閒置', '至少 30 天沒有成功存取。確認不再使用時可以停用，系統不會自動撤銷。'],
+].filter(Boolean);
+
+// 到期時間的輸入框。瀏覽器可能在其他時區，因此固定當成台北時間，與畫面其他時間一致。
+const expiryInput = () => el('input', { type: 'datetime-local', name: 'expiresAt', autocomplete: 'off', max: '9000-12-30T23:59' });
+const expiryOf = input => input.value ? `${input.value}+08:00` : undefined;
 
 // 建立清單頁並回傳標題旁的新增按鈕。refresh 重新讀取並重繪，回傳最新名單。
 export function renderClients(page, list, session, refresh) {
@@ -68,7 +82,7 @@ function row(client, side, rows) {
     if (mobile.matches) show('Client 詳情', [details(client), el('div', { class: 'actions' }, button('關閉', close))]);
   }, { class: 'row', 'aria-pressed': String(client.id === selected) });
   node.append(el('span', {}, el('b', {}, client.name), el('small', {}, lastAccess(client))), el('span', {}, AUTH[client.auth]), el('span', {}, ACCESS[client.access]),
-    stateOf(client), el('span', { class: 'arrow', 'aria-hidden': 'true' }, '›'));
+    el('span', {}, stateOf(client), hintsOf(client).map(([name, , style]) => el('small', { class: style }, name))), el('span', { class: 'arrow', 'aria-hidden': 'true' }, '›'));
   return node;
 }
 
@@ -76,29 +90,65 @@ function row(client, side, rows) {
 function details(client) {
   const facts = [['驗證方式', AUTH[client.auth]], ['存取權限', ACCESS[client.access]], ['最近存取', lastAccess(client)]];
   if (client.auth === 'Cloudflare') facts.push(['Application AUD', client.audience], ['允許的信箱', client.email]);
+  else {
+    // 匯入與升級前的資料沒有記錄，不可說成尚未發生
+    facts.push(['首次建立', client.bearerCreatedAtUtc ? fullTime(client.bearerCreatedAtUtc) : '未知'],
+      ['最近輪替', client.rotatedAtUtc ? fullTime(client.rotatedAtUtc) : client.bearerCreatedAtUtc ? '尚未輪替' : '未知'],
+      ['到期時間', client.expiresAtUtc ? fullTime(client.expiresAtUtc) : '無期限']);
+  }
+  facts.push(['用途', client.purpose ?? '未填寫'], ['裝置', client.device ?? '未填寫']);
   const path = `/clients/${client.id}`;
   const version = { expectedVersion: client.version };
   const toggle = client.enabled ? '停用' : '啟用';
+  const effect = client.enabled ? `「${client.name}」的下一次請求起無法存取待辦，可隨時重新啟用。`
+    : client.expired ? `「${client.name}」的 Token 已到期，啟用後仍須重設才能存取待辦。`
+      : `「${client.name}」將恢復${ACCESS[client.access]}權限，沿用原本的憑證。`;
   return el('div', { class: 'detail-box' }, stateOf(client), el('h2', {}, client.name),
+    hintsOf(client).map(([name, advice, style]) => el('p', { class: 'hint' }, el('b', { class: style }, name), `：${advice}`)),
     el('dl', {}, facts.flatMap(([name, value]) => [el('dt', {}, name), el('dd', {}, value)])),
     el('div', { class: 'actions' },
       button('編輯', () => edit(client), { class: 'primary' }),
-      button(toggle, () => ask(toggle, client.enabled ? `「${client.name}」的下一次請求起無法存取待辦，可隨時重新啟用。` : `「${client.name}」將恢復${ACCESS[client.access]}權限，沿用原本的憑證。`,
+      button(toggle, () => ask(toggle, effect,
         () => change(client, () => write('POST', `${path}/enabled`, { ...version, enabled: !client.enabled }), `已${toggle}「${client.name}」`))),
-      client.auth === 'Bearer' && button('重設 Token', () => ask('重設 Token', `「${client.name}」的舊 Token 將立即失效，須在該裝置換上新的 Token。`,
-        () => change(client, () => write('POST', `${path}/token`, version), `已重設「${client.name}」的 Token`))),
+      client.auth === 'Bearer' && button('重設 Token', () => rotate(client)),
       button('刪除', () => ask('刪除', `永久移除「${client.name}」，無法復原。待辦歷程與操作紀錄仍會保留名稱。`,
         () => change(client, () => write('DELETE', path, version), `已刪除「${client.name}」`)), { class: 'danger' })));
 }
 
-// 送出已確認的操作並更新清單。資料已被改過時不重試，載入最新內容由使用者重新決定。
-async function change(client, send, message) {
+// 說明步驟並選擇新期限後重設。欄位不放進表單，否則在欄位按 Enter 就會直接送出。
+function rotate(client) {
+  const expires = expiryInput();
+  const preview = el('p', { class: 'hint' });
+  const draw = () => {
+    preview.replaceChildren(...expires.validity.badInput ? ['請填寫完整的日期與時間。'] : expires.value ? ['新 Token 將於 ', fullTime(expiryOf(expires)), ' 到期。'] : ['新 Token 沒有期限。']);
+  };
+  expires.addEventListener('input', draw);
+  draw();
+  ask('重設 Token', `「${client.name}」的舊 Token 將立即失效，換上新的 Token 之前無法存取待辦。`, async () => {
+    flag(expires);
+    if (!expires.reportValidity()) return; // 只填一半時值是空的，不可當成無期限
+    try {
+      await change(client, () => write('POST', `/clients/${client.id}/token`, { expectedVersion: client.version, expiresAt: expiryOf(expires) }), `已重設「${client.name}」的 Token`,
+        '若先前的重設沒有收到回應，舊 Token 可能已經失效，請核對「最近輪替」。');
+    } catch (problem) {
+      if (problem.code !== 'CLIENT_EXPIRY_INVALID') throw problem;
+      flag(expires, FIELD_ERRORS[problem.code][1]);
+    }
+  }, el('ol', { class: 'steps' },
+    el('li', {}, '先確認可以修改使用端的設定。'),
+    el('li', {}, '重設後立即保存新 Token。它只顯示一次，遺失時須再重設一次。'),
+    el('li', {}, '在使用端換上新 Token 並測試連線，成功後這裡的「最近存取」會更新。')),
+  field('到期時間（台北時間，留空為無期限）', expires), preview);
+}
+
+// 送出已確認的操作並更新清單。資料已被改過時不重試，載入最新內容由使用者重新決定，advice 補充此時要核對的事。
+async function change(client, send, message, advice = '') {
   let result;
   try {
     result = await send();
   } catch (problem) {
     if (problem.code !== 'VERSION_CONFLICT' && problem.code !== 'CLIENT_NOT_FOUND') throw problem;
-    await finish(`「${client.name}」已被其他操作修改，沒有執行這次的動作。已載入最新內容，請確認後再試。`);
+    await finish(`「${client.name}」已被其他操作修改，沒有執行這次的動作。已載入最新內容，請確認後再試。${advice}`);
     return;
   }
   await finish(message, message.startsWith('已重設') && result);
@@ -147,7 +197,7 @@ function showToken({ client, token }) {
     }
   }, { autofocus: true });
   show(`「${client.name}」的 Token`, [
-    el('p', {}, '只顯示這一次，關閉後無法再查看。請立即存到要使用的裝置。'),
+    el('p', {}, '只顯示這一次，關閉後無法再查看。請立即存到要使用的裝置，並測試連線。'),
     el('label', {}, 'Token', input), result,
     el('div', { class: 'actions' }, copy, button('我已保存', done, { class: 'primary' })),
   ], true);
@@ -167,11 +217,15 @@ function edit(client, message = '') {
     audience: text('audience', client?.audience),
     email: text('email', client?.email, { type: 'email' }),
     access: options('access', ACCESS, client?.access ?? 'ReadOnly'),
+    ...!client && { expiresAt: expiryInput() }, // 既有的 Token 只能在重設時換期限
+    purpose: text('purpose', client?.purpose, { required: false, maxlength: 200 }),
+    device: text('device', client?.device, { required: false, maxlength: 200 }),
   };
   inputs.auth.disabled = Boolean(client);
   inputs.auth.options[1].disabled = !client && !loginAvailable;
-  const fields = { name: 'Client 名稱', auth: '驗證方式', audience: 'Application AUD', email: '允許的信箱', access: '存取權限' };
-  const boxes = Object.fromEntries(Object.entries(fields).map(([key, title]) => [key, field(title, inputs[key])]));
+  const titles = { name: 'Client 名稱', auth: '驗證方式', audience: 'Application AUD', email: '允許的信箱', access: '存取權限',
+    expiresAt: '到期時間（台北時間，留空為無期限）', purpose: '用途（選填）', device: '裝置（選填）' };
+  const boxes = Object.fromEntries(Object.entries(inputs).map(([key, control]) => [key, field(titles[key], control)]));
   const hint = el('p', { class: 'hint' });
   const error = el('p', { class: 'error', role: 'alert' }, message);
   const save = el('button', { type: 'submit', class: 'primary' }, client ? '儲存變更' : '建立 Client');
@@ -180,6 +234,7 @@ function edit(client, message = '') {
   const switchAuth = () => {
     const login = inputs.auth.value === 'Cloudflare';
     for (const key of ['audience', 'email']) inputs[key].disabled = boxes[key].hidden = !login;
+    if (!client) inputs.expiresAt.disabled = boxes.expiresAt.hidden = login;
     hint.textContent = client ? (login ? '更換 AUD 或信箱後，原本的登入立即失效。' : '儲存後沿用原本的 Token。')
       : login ? '每個 Client 須使用各自的 Access 應用程式。'
         : `建立後會顯示一次 Token。${loginAvailable ? '' : '要使用 Cloudflare Access，請先在部署設定填寫 NextCueX__CloudflareTeam。'}`;
@@ -190,8 +245,9 @@ function edit(client, message = '') {
   const attempt = crypto.randomUUID();
   const submit = async () => {
     for (const control of Object.values(inputs)) flag(control);
-    const body = { name: inputs.name.value, access: inputs.access.value };
+    const body = { name: inputs.name.value, access: inputs.access.value, purpose: inputs.purpose.value, device: inputs.device.value };
     if (!inputs.audience.disabled) Object.assign(body, { audience: inputs.audience.value, email: inputs.email.value });
+    if (!client && !inputs.expiresAt.disabled) body.expiresAt = expiryOf(inputs.expiresAt);
     try {
       const result = client ? await write('PATCH', `/clients/${client.id}`, { ...body, expectedVersion: client.version })
         : await write('POST', '/clients', { ...body, auth: inputs.auth.value }, attempt);
@@ -214,6 +270,6 @@ function edit(client, message = '') {
       event.preventDefault();
       busy(save, submit, error);
     },
-  }, Object.values(boxes), hint, error, el('div', { class: 'actions' }, button('取消', close), save));
+  }, Object.values(boxes), el('p', { class: 'hint' }, '用途與裝置會隨資料庫備份保存，請勿填寫密碼、Token 或敏感個資。'), hint, error, el('div', { class: 'actions' }, button('取消', close), save));
   show(client ? '編輯 Client' : '新增 Client', [form]);
 }

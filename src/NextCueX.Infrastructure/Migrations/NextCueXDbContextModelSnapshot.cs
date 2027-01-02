@@ -92,8 +92,14 @@ namespace NextCueX.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("BearerCreatedAtUtc")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("CreatedAtUtc")
                         .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Device")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Email")
@@ -101,6 +107,9 @@ namespace NextCueX.Infrastructure.Migrations
 
                     b.Property<bool>("Enabled")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("ExpiresAtUtc")
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("LastAccessAtUtc")
                         .HasColumnType("TEXT");
@@ -111,6 +120,12 @@ namespace NextCueX.Infrastructure.Migrations
 
                     b.Property<string>("NameKey")
                         .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Purpose")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RotatedAtUtc")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("TokenHash")

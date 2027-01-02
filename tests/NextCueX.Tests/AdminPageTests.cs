@@ -17,11 +17,11 @@ public sealed partial class AdminPageTests(Chromium chromium) : IClassFixture<Ch
     public void Dispose() => _app.Dispose();
 
     /// <summary>開啟後台，時鐘與服務一致。</summary>
-    async Task<IPage> Open(int width = 1280, string? script = null, string path = "/admin/", TestApp? app = null)
+    async Task<IPage> Open(int width = 1280, string? script = null, string path = "/admin/", TestApp? app = null, string zone = "Asia/Taipei", int height = 844)
     {
         var context = await chromium.Browser.NewContextAsync(new()
         {
-            ViewportSize = new() { Width = width, Height = 844 }, IgnoreHTTPSErrors = true, Locale = "zh-TW", TimezoneId = "Asia/Taipei",
+            ViewportSize = new() { Width = width, Height = height }, IgnoreHTTPSErrors = true, Locale = "zh-TW", TimezoneId = zone,
         });
         context.SetDefaultTimeout(5000);
         await context.GrantPermissionsAsync(["clipboard-read", "clipboard-write"]);
@@ -43,9 +43,9 @@ public sealed partial class AdminPageTests(Chromium chromium) : IClassFixture<Ch
     }
 
     /// <summary>登入，等到清單出現。</summary>
-    async Task<IPage> Login(int width = 1280, string? script = null)
+    async Task<IPage> Login(int width = 1280, string? script = null, string zone = "Asia/Taipei", int height = 844)
     {
-        var page = await Open(width, script);
+        var page = await Open(width, script, zone: zone, height: height);
         await SubmitLogin(page);
         await Expect(Row(page, "chatgpt")).ToBeVisibleAsync();
         return page;

@@ -4,7 +4,7 @@
 
 ## 客戶端與 token
 
-- 每個客戶端各有名稱、憑證與唯讀或讀寫權限，資料庫只保存 token 的雜湊。變更在**下一次請求**生效。
+- 每個客戶端各有名稱、憑證與唯讀或讀寫權限，資料庫只保存 token 的雜湊。變更在**下一次請求**生效，token 到期也是。期限與輪替見[後台](admin.md#token-的期限與輪替)。
 - `deploy/.env` 的 `NextCueX__Clients__*` 只匯入一次，之後修改不會生效。確認可用後請刪除，避免留存 token 明文。
 - 任一組設定無效、重複，或使用保留名稱 `system` 時，整批不寫入並拒絕啟動。也可用 `scripts/admin.sh import-clients` 單獨匯入。
 - 允許清單以外的 Host 與 Origin 一律回 403，可用 `NextCueX__AllowedHosts` 與 `NextCueX__AllowedOrigins` 設定，多個值以分號分隔。
@@ -152,6 +152,7 @@ scripts/admin.sh restore "$backup" --replace
 
 - 0.9.0 起：依[還原](#還原)開啟通知隔離，以 `"${dc[@]}" up -d --wait --no-build` 啟動並核對權限與提醒。
 - 0.8.0 或更早：不支援通知隔離或透過 Cloudflare Access 發送。先移除 `NextCueX__Ntfy__*` 與 `NextCueX__Summary__*` 停用通知，核對權限後以 `"${dc[@]}" up -d --wait --no-build` 啟動。
+- 回到 0.11.1 或更早的版本時，舊版不會檢查 Token 的期限，備份之後才到期、停用、重設或刪除的 Token 可能再次有效。開放外部入口前，先在後台停用或重設不應恢復的客戶端。
 - 回到 0.7.1 或更早的版本時，先移除升級後已撤銷的客戶端，否則會再次有效。
 
 ## 由 TODO.md 匯入

@@ -277,7 +277,7 @@ public sealed class TestApp : IDisposable
     public string KeyPath => Paths.Keys;
 
     /// <summary>依名稱取得目前的 Client 設定。</summary>
-    public async Task<ClientView> Client(string name) => (await Manage(clients => clients.ListAsync(default))).Items.Single(c => c.Name == name);
+    public async Task<ClientDetail> Client(string name) => (await Manage(clients => clients.ListAsync(default))).Items.Single(c => c.Name == name);
 
     /// <summary>刪除指定的 Client。</summary>
     public async Task Remove(string name)

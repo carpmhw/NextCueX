@@ -216,7 +216,8 @@ public class ClientServiceTests
             var error = await Assert.ThrowsAsync<TodoException>(() => app.Manage(stale));
             Assert.Equal((TodoErrorKind.Conflict, "VERSION_CONFLICT"), (error.Kind, error.Code));
         }
-        Assert.Equal(first.Client, await app.Client("Claude"));
+        var current = await app.Client("Claude");
+        Assert.Equal((first.Client.Version, first.Client.Name, first.Client.Access, first.Client.Enabled), (current.Version, current.Name, current.Access, current.Enabled));
         await Expect(HttpStatusCode.OK, app.As(TestApp.Claude));
         var reused = await Assert.ThrowsAsync<TodoException>(() => app.Manage(c => c.UpdateAsync(id, new("r1", 2, "其他名稱"), default)));
         Assert.Equal("REQUEST_ID_REUSED", reused.Code);
