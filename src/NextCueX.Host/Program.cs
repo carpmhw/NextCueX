@@ -34,7 +34,11 @@ builder.Services.AddAuthentication(TokenAuthentication.SchemeName)
     .AddScheme<AuthenticationSchemeOptions, TokenAuthentication>(TokenAuthentication.SchemeName, null)
     .AddCloudflareAccess();
 if (portal is not null)
+{
     builder.Services.AddAdminSession();
+    builder.Services.AddSingleton(services => new AdminRuntime(LocalTime.Now(services.GetRequiredService<TimeProvider>()).Utc, portal.Certificate.NotAfter.ToUniversalTime()));
+    builder.Services.AddScoped<AdminOverview>();
+}
 builder.Services.AddAuthorization();
 builder.Services.AddRateLimits();
 builder.Services.AddExceptionHandler<ErrorHandler>();
@@ -45,7 +49,11 @@ builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadReq
 
 var app = builder.Build();
 var (paths, clock) = (app.Services.GetRequiredService<StoragePaths>(), app.Services.GetRequiredService<TimeProvider>());
-portal?.LogCertificate(app.Logger);
+if (portal is not null)
+{
+    portal.LogCertificate(app.Logger);
+    _ = app.Services.GetRequiredService<AdminRuntime>(); // 現在就建立，否則會記成第一次查看總覽的時間
+}
 var team = app.Services.GetRequiredService<CloudflareTeam>(); // 設定有誤時，在建立資料庫與開始監聽前就停止
 var isolated = app.Services.GetRequiredService<NotificationOptions>().Isolated;
 // 舊開關只在後台尚未儲存過摘要排程時使用，此時內容有誤也要在任何寫入之前就停止。

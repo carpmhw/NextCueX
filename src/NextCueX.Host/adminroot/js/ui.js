@@ -72,6 +72,9 @@ export async function busy(control, run, error) {
   }
 }
 
+// 說明清單中的一項。
+export const fact = (name, value, props) => el('div', {}, el('dt', {}, name), el('dd', props, value));
+
 // 建立附標籤與錯誤位置的欄位。
 export function field(title, control) {
   control.id = `field-${control.name}`;
@@ -94,6 +97,22 @@ const relative = new Intl.RelativeTimeFormat('zh-TW');
 
 // 台北時間。非今年的紀錄可由 title 看到完整日期。
 export const timeOf = utc => el('time', { datetime: utc, title: fullDateTime.format(new Date(utc)) }, dateTime.format(new Date(utc)));
+
+// 最近一次的時間，從未發生時說明沒有紀錄。
+export const lastTime = utc => utc ? timeOf(utc) : '沒有紀錄';
+
+// 含年份與秒的台北時間，用於可能跨年或需要核對的時刻。
+export const fullTime = utc => el('time', { datetime: utc }, fullDateTime.format(new Date(utc)));
+
+// 兩個時間的間隔，取最大的兩個單位以內。
+export function between(from, to) {
+  const seconds = Math.round((new Date(to) - new Date(from)) / 1000);
+  if (seconds < 60) return `${seconds} 秒`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} 分鐘`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 48 ? `${hours} 小時 ${minutes % 60} 分鐘` : `${Math.floor(hours / 24)} 天 ${hours % 24} 小時`;
+}
 
 // 距今多久，超過一週改用日期。
 export function ago(utc) {

@@ -37,7 +37,7 @@ scripts/copy-backups.sh 使用者@主機:目錄/
 
 ## 狀態警告
 
-`/api/status` 的 `warnings` 與服務日誌會在下列情況警告：
+`/api/status` 的 `warnings` 會在下列情況警告，啟用後台時也可在[總覽](admin.md#6-查看系統狀態)查看。備份的兩項另會寫入服務日誌：
 
 | 代碼 | 意義 |
 |---|---|

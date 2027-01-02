@@ -1,8 +1,8 @@
 import { api, write } from './api.js';
 import { MESSAGE } from './notifications.js';
-import { ask, busy, button, close, el, field, flag, reload, timeOf } from './ui.js';
+import { ask, busy, button, close, el, fact, field, flag, reload, timeOf } from './ui.js';
 
-const KINDS = { Daily: '早報', Weekly: '週報', Evening: '晚間回顧' };
+export const KINDS = { Daily: '早報', Weekly: '週報', Evening: '晚間回顧' };
 const ABOUT = { Daily: '當天的待辦摘要。', Weekly: '下一個週一至週日的待辦摘要。', Evening: '當天完成、逾期，以及到期但還沒完成的事項。' };
 const DAYS = { Monday: '週一', Tuesday: '週二', Wednesday: '週三', Thursday: '週四', Friday: '週五', Saturday: '週六', Sunday: '週日' };
 const PAUSED = {
@@ -87,6 +87,14 @@ function plan(kind, value) {
   };
 }
 
+// 一種報別的下一次時間，供總覽共用。
+export function whenOf(item) {
+  if (!item.enabled) return ['未開啟'];
+  if (!item.nextAtUtc) return ['已暫停'];
+  return [timeOf(item.nextAtUtc), `（${weekday.format(new Date(item.nextAtUtc))}）`, item.due && '已到時段，即將排定',
+    item.periodHandled && el('small', {}, '這一期已經處理過，改由下一期開始')];
+}
+
 // 各報別的下一次時間。讀取失敗時只在這個區塊說明，仍可修改設定。
 async function upcoming() {
   const section = (...nodes) => el('section', { class: 'panel pad' }, el('h2', {}, '下一次'), ...nodes);
@@ -97,13 +105,7 @@ async function upcoming() {
     if (!problem.code || problem.code === 'UNAUTHORIZED') throw problem;
     return section(el('p', { class: 'error' }, '無法讀取下一次的時間，不代表沒有排程。請重新整理後再試。'));
   }
-  const when = item => {
-    if (!item.enabled) return ['未開啟'];
-    if (!item.nextAtUtc) return ['已暫停'];
-    return [timeOf(item.nextAtUtc), `（${weekday.format(new Date(item.nextAtUtc))}）`, item.due && '已到時段，即將排定',
-      item.periodHandled && el('small', {}, '這一期已經處理過，改由下一期開始')];
-  };
-  return section(el('dl', { class: 'upcoming' }, next.items.map(item => el('div', {}, el('dt', {}, KINDS[item.kind]), el('dd', {}, when(item))))),
+  return section(el('dl', { class: 'upcoming' }, next.items.map(item => fact(KINDS[item.kind], whenOf(item)))),
     el('p', { class: 'hint' }, '讀取於 ', timeOf(next.asOfUtc), '。只說明排程，當時沒有事項時可能略過。已排定而等待重試的通知，請看「投遞診斷」。'));
 }
 

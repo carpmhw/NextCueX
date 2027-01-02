@@ -6,10 +6,10 @@ using static Microsoft.Playwright.Assertions;
 namespace NextCueX.Tests;
 
 /// <summary>以瀏覽器操作後台，並由 API 或資料庫核對實際結果。</summary>
-public sealed class AdminPageTests(Chromium chromium) : IClassFixture<Chromium>, IDisposable
+public sealed partial class AdminPageTests(Chromium chromium) : IClassFixture<Chromium>, IDisposable
 {
     static readonly string[] Scripts = ["/admin/theme.js", "/admin/app.js", "/admin/js/api.js", "/admin/js/ui.js", "/admin/js/clients.js",
-        "/admin/js/notifications.js", "/admin/js/summaries.js", "/admin/js/deliveries.js", "/admin/js/pages.js"];
+        "/admin/js/notifications.js", "/admin/js/summaries.js", "/admin/js/deliveries.js", "/admin/js/overview.js", "/admin/js/pages.js"];
 
     readonly TestApp _app = TestApp.ForAdmin();
     readonly List<string> _errors = [];
@@ -453,7 +453,7 @@ public sealed class AdminPageTests(Chromium chromium) : IClassFixture<Chromium>,
         var page = await Login();
         await Link(page, "總覽").ClickAsync();
         var totals = page.Locator(".totals");
-        await Expect(totals).ToHaveTextAsync("全部 Client4啟用中4已停用0可寫入3");
+        await Expect(totals).ToHaveTextAsync("全部 Client4啟用中4已停用0可寫入3唯讀1");
         await Expect(page.Locator("main")).ToContainTextAsync("最近存取：chatgpt，2 分鐘前");
 
         await Link(page, "Client 管理").ClickAsync();
@@ -463,7 +463,7 @@ public sealed class AdminPageTests(Chromium chromium) : IClassFixture<Chromium>,
         await Expect(Row(page, "chatgpt")).ToContainTextAsync("已停用");
         await Access(TestApp.ChatGpt.Token);
         await Link(page, "總覽").ClickAsync();
-        await Expect(totals).ToHaveTextAsync("全部 Client4啟用中3已停用1可寫入2");
+        await Expect(totals).ToHaveTextAsync("全部 Client4啟用中3已停用1可寫入2唯讀1");
         await Expect(page.Locator(".entry").First).ToContainTextAsync("停用「chatgpt」");
 
         await new AdminSession(_app).Login("wrong-password", HttpStatusCode.BadRequest);

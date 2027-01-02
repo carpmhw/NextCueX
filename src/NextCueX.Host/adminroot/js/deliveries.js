@@ -1,5 +1,5 @@
 import { api } from './api.js';
-import { busy, button, el, field, timeOf } from './ui.js';
+import { between, busy, button, el, fact, field, lastTime, timeOf } from './ui.js';
 
 const KINDS = { Reminder: '提醒', Missed: '漏送通知', Daily: '早報', Weekly: '週報', Evening: '晚間回顧' };
 const STATUSES = { Sent: 'ntfy 已接受', Pending: '等待送出', Unknown: '結果未知', Stopped: '未送出' };
@@ -10,29 +10,17 @@ const OUTCOMES = { Sent: 'ntfy 已接受', NotSent: '確定未送出', Unknown: 
 const SUMMARIES = ['Daily', 'Weekly', 'Evening'];
 const SUMMARY_WINDOW = 4 * 60 * 60 * 1000; // 摘要的補送期限，與服務的 SummarySchedule.Window 相同，只用來說明原因
 
-// 兩個時間的間隔，取最大的兩個單位以內，只供了解中斷多久。
-function between(from, to) {
-  const seconds = Math.round((new Date(to) - new Date(from)) / 1000);
-  if (seconds < 60) return `${seconds} 秒`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes} 分鐘`;
-  const hours = Math.floor(minutes / 60);
-  return hours < 48 ? `${hours} 小時 ${minutes % 60} 分鐘` : `${Math.floor(hours / 24)} 天 ${hours % 24} 小時`;
-}
-
 // 全部紀錄的現況，不受下方的查詢條件影響。
 function current(stats) {
-  const fact = (name, value, props) => el('div', {}, el('dt', {}, name), el('dd', props, value));
-  const last = utc => utc ? timeOf(utc) : '沒有紀錄';
   return el('section', { class: 'panel pad' }, el('h2', {}, '目前狀況'),
     el('p', {}, '讀取於 ', timeOf(stats.asOfUtc), '。按「查詢」可更新。'),
     el('dl', { class: 'facts' },
       fact('待送提醒', `${stats.pendingReminders} 筆`),
       fact('連續失敗', stats.failing ? `${stats.failing} 筆已有 3 次以上未確認成功，仍待重試` : '沒有', { class: stats.failing > 0 && 'error' }),
-      fact('最近一次 ntfy 接受', last(stats.lastAcceptedAtUtc)),
-      fact('最近一次確定未送出', last(stats.lastFailedAtUtc)),
-      fact('最近一次結果未知', last(stats.lastUnknownAtUtc)),
-      fact('最早的歷程', last(stats.trackedSinceUtc))));
+      fact('最近一次 ntfy 接受', lastTime(stats.lastAcceptedAtUtc)),
+      fact('最近一次確定未送出', lastTime(stats.lastFailedAtUtc)),
+      fact('最近一次結果未知', lastTime(stats.lastUnknownAtUtc)),
+      fact('最早的歷程', lastTime(stats.trackedSinceUtc))));
 }
 
 // 觀測到的中斷。沒有通知要送的期間無從得知，因此不稱為停機時間。

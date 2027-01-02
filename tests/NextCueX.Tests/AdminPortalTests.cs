@@ -5,7 +5,7 @@ namespace NextCueX.Tests;
 /// <summary>後台入口的網路邊界：只在啟用的 HTTPS 埠，且網域與來源都符合時提供。</summary>
 public class AdminPortalTests
 {
-    static readonly string[] Paths = ["/admin", "/admin/", "/ADMIN/index.html", "/admin/app.js", "/admin/api/session", "/admin/api/clients"];
+    static readonly string[] Paths = ["/admin", "/admin/", "/ADMIN/index.html", "/admin/app.js", "/admin/api/session", "/admin/api/clients", "/admin/api/overview"];
 
     [Fact]
     public async Task 預設關閉_即使開放手機頁也沒有後台()
@@ -49,6 +49,27 @@ public class AdminPortalTests
 
         var plain = app.Browser(app.AdminUrl.Replace("https", "http"));
         await Assert.ThrowsAsync<HttpRequestException>(() => plain.GetAsync("/admin/"));
+    }
+
+    [Fact]
+    public async Task 系統總覽只供管理員讀取_匿名健康檢查與狀態端點維持原樣()
+    {
+        using var app = TestApp.ForAdmin();
+        await app.BackedUp();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await app.Browser().GetAsync("/admin/api/overview")).StatusCode);
+        var client = app.Browser();
+        client.DefaultRequestHeaders.Authorization = new("Bearer", TestApp.ChatGpt.Token);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/admin/api/overview")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await app.Http.GetAsync("/admin/api/overview")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await app.Http.GetAsync("/api/overview")).StatusCode);
+
+        var session = await AdminSession.SignedIn(app);
+        var overview = await session.Get("/overview");
+        await session.Send(HttpMethod.Post, "/overview", new { }, HttpStatusCode.MethodNotAllowed); // 只有讀取
+        Assert.Equal("OK", await app.WithToken(null).GetStringAsync("/health"));
+        var status = (await app.Get("/api/status")).AsObject();
+        Assert.Equal(["version", "lastBackupAtUtc", "warnings"], status.Select(field => field.Key));
+        Assert.Equal((string?)status["version"], (string?)overview["version"]);
     }
 
     /// <summary>登入並取出 Cookie，供刻意送往其他入口。</summary>

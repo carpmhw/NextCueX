@@ -15,6 +15,29 @@ public class AdminApiTests
     }
 
     [Fact]
+    public async Task 系統總覽只含維運資訊_不含待辦內容_路徑_目的地_信箱與憑證()
+    {
+        using var app = TestApp.ForAdmin();
+        app.Settings = [.. app.Settings, ("NextCueX:CloudflareTeam", FakeCloudflare.Team)];
+        await app.Configure(true, "https://ntfy.example.com", "private-topic", FakeNtfy.Token, true, "abc.access", "secret-1");
+        app.Restart();
+        await app.BackedUp();
+        await app.Manage(c => c.CreateAsync(new(TestApp.NewId(), "遠端", NextCueX.Core.ClientAuth.Cloudflare, null, FakeCloudflare.Audience, FakeCloudflare.Email), default));
+        await app.Create("機密標題", new { notes = "機密備註" });
+        var overview = (await (await AdminSession.SignedIn(app)).Get("/overview")).AsObject();
+
+        static string Fields(JsonNode node) => string.Join(',', node.AsObject().Select(field => field.Key));
+        Assert.Equal("asOfUtc,version,startedAtUtc,certificateExpiresAtUtc,warnings,database,backup,notifications", Fields(overview));
+        Assert.Equal("sizeBytes,tasks,events,deliveries", Fields(overview["database"]!));
+        Assert.Equal("count,lastBackupAtUtc", Fields(overview["backup"]!));
+        Assert.Equal("enabled,isolated,pendingReminders,failing,summaries", Fields(overview["notifications"]!));
+        var text = overview.ToJsonString(new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        foreach (var secret in new[] { "機密", app.DatabasePath, app.Paths.Backups, app.KeyPath, ".db", "ntfy", "private-topic", FakeNtfy.Token, "secret-1", "access",
+            FakeCloudflare.Email, FakeCloudflare.Audience, "BEGIN", "PRIVATE" })
+            Assert.DoesNotContain(secret, text);
+    }
+
+    [Fact]
     public async Task 新增_首次存取_停用_重設到刪除_統計與紀錄一致()
     {
         using var app = TestApp.ForAdmin();

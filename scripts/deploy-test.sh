@@ -165,7 +165,7 @@ NEXTCUEX_ADMIN_KEY='' refuses "只設定憑證而沒有私鑰" "NextCueX:Admin:K
 compose_admin up -d --wait
 same "改用自備憑證" "$(openssl x509 -in "$work/admin.crt" -noout -fingerprint -sha256 | sed 's/.*=//; s/://g' | tr A-F a-f)" "$(served)"
 same "HTTPS 可開啟登入頁" 200 "$(admin_code /admin/)"
-for file in theme.js app.js js/{api,ui,clients,notifications,summaries,deliveries,pages}.js app.css icon.svg icon-dark.svg; do same "提供後台 $file" 200 "$(admin_code "/admin/$file")"; done
+for file in theme.js app.js js/{api,ui,clients,notifications,summaries,deliveries,overview,pages}.js app.css icon.svg icon-dark.svg; do same "提供後台 $file" 200 "$(admin_code "/admin/$file")"; done
 same "原埠沒有後台" "404 404" "$(for path in /admin/ /admin/api/session; do curl -s -o /dev/null -w '%{http_code} ' "http://127.0.0.1:5190$path"; done | xargs)"
 same "後台埠沒有待辦" 404 "$(admin_code /api/tasks -H "Authorization: Bearer $token")"
 same "後台埠不接受 HTTP" 000 "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5195/admin/ || true)"
@@ -173,6 +173,7 @@ same "經代理轉送的請求被拒絕" 403 "$(admin_code /admin/ -H 'X-Forward
 same "其他網域被拒絕" 403 "$(admin_code /admin/ -H 'Host: example.com')"
 same "未登入不可讀取" 401 "$(admin_code /admin/api/clients)"
 same "Client 的 token 不可登入後台" 401 "$(admin_code /admin/api/clients -H "Authorization: Bearer $token")"
+same "未登入與 Client 的 token 都看不到系統總覽" "401 401" "$(admin_code /admin/api/overview) $(admin_code /admin/api/overview -H "Authorization: Bearer $token")"
 csrf=$(admin /admin/api/session | jq -r .csrfToken)
 same "登入" 204 "$(admin_code /admin/api/login -d "{\"password\":\"$password\"}")"
 csrf=$(admin /admin/api/session | jq -r .csrfToken)
@@ -193,6 +194,10 @@ refuses "目的地不存在時不會建立" "不存在" scripts/copy-backups.sh 
 same "失敗時不視為已送達" null "$(api /api/status | jq -r .lastCopiedAtUtc)"
 compose exec -T app touch -d '2020-01-01 00:00' /backups/.copied
 same "曾送達但已中斷時警告" BACKUP_COPY_STALE "$(api /api/status | jq -r '.warnings | join(",")')"
+admin /admin/api/overview > "$work/overview"
+same "總覽列出相同的警告，以及兩天後到期的憑證" BACKUP_COPY_STALE,CERTIFICATE_EXPIRING "$(jq -r '.warnings | join(",")' "$work/overview")"
+same "總覽的版本、備份份數與憑證到期日" "$NEXTCUEX_VERSION $(in_volume 'ls /backups/*.db | wc -l' | tr -d ' ') $(date -u -d "$(openssl x509 -in "$work/admin.crt" -noout -enddate | cut -d= -f2)" +%FT%TZ)" \
+  "$(jq -r '"\(.version) \(.backup.count) \(.certificateExpiresAtUtc)"' "$work/overview")"
 scripts/copy-backups.sh "offsite:$offsite/"
 same "再次送達後警告解除" "" "$(api /api/status | jq -r '.warnings | join(",")')"
 same "副本內容相同" "$(in_volume "sha256sum < /backups/$name")" "$(sha256sum < "$offsite/$name")"
@@ -324,6 +329,7 @@ same "試送模擬摘要" Succeeded "$(admin /admin/api/summaries/test-message -
 later_date=$(TZ=Asia/Taipei date -d '+3 days' +%F) later=$(LC_ALL=C date -d "$later_date" +%A)
 same "儲存摘要排程" "1 $later" "$(admin /admin/api/summaries -X PATCH -d "{\"requestId\":\"c6\",\"expectedVersion\":0,\"weekly\":{\"enabled\":true,\"days\":[\"$later\"],\"time\":\"21:30\",\"skipEmpty\":true}}" | jq -r '"\(.version) \(.weekly.days[0])"')"
 same "預告下一次週報" "$(date -u -d "${later_date}T21:30:00+08:00" +%FT%TZ)" "$(admin /admin/api/summaries/next | jq -r '.items[] | select(.kind == "Weekly") | .nextAtUtc')"
+same "總覽的下次摘要與摘要排程相同" "$(admin /admin/api/summaries/next | jq -c .items)" "$(admin /admin/api/overview | jq -c .notifications.summaries)"
 ntfy() { curl -s -m 10 "http://127.0.0.1:5193$1" "${@:2}"; }
 code() { ntfy "$1" -o /dev/null -w '%{http_code}' "${@:2}"; }
 messages() { ntfy '/todo/json?poll=1&since=all' -u "phone:$phone" | jq -r '"\(.title)|\(.message | gsub("\n"; " "))|\(.sequence_id)"'; }

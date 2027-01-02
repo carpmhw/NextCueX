@@ -53,6 +53,7 @@ public static class AdminEndpoints
         });
         admin.MapPost("/password", ChangePasswordAsync);
 
+        admin.MapGet("/overview", (AdminOverview overview, CancellationToken ct) => overview.GetAsync(ct));
         admin.MapGet("/clients", (ClientService clients, CancellationToken ct) => clients.ListAsync(ct));
         admin.MapPost("/clients", async (CreateClient body, ClientService clients, CancellationToken ct) =>
         {

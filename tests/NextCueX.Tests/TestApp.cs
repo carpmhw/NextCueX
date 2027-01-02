@@ -145,15 +145,9 @@ public sealed class TestApp : IDisposable
     void EnableAdmin(bool initialize)
     {
         _adminPort = FreePort();
-        var (certificate, key) = (Path.Combine(_directory, "admin.crt"), Path.Combine(_directory, "admin.pem"));
-        using var rsa = System.Security.Cryptography.RSA.Create(2048);
-        var request = new System.Security.Cryptography.X509Certificates.CertificateRequest($"CN={PageHost}", rsa,
-            System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1);
-        using (var signed = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1)))
-            File.WriteAllText(certificate, signed.ExportCertificatePem());
-        File.WriteAllText(key, rsa.ExportPkcs8PrivateKeyPem());
         AdminSettings = [("NextCueX:Admin:Host", PageHost), ("NextCueX:Admin:Port", $"{_adminPort}"), ("NextCueX:Admin:AllowedSources", "127.0.0.1;192.168.0.0/16"),
-            ("NextCueX:Admin:CertificateFile", certificate), ("NextCueX:Admin:KeyFile", key)];
+            ("NextCueX:Admin:CertificateFile", Path.Combine(_directory, "admin.crt")), ("NextCueX:Admin:KeyFile", Path.Combine(_directory, "admin.pem"))];
+        Certify(Clock.Now.AddYears(1));
         Settings = [.. Settings, .. AdminSettings];
         Release();
         if (initialize)
@@ -162,6 +156,17 @@ public sealed class TestApp : IDisposable
             Assert.True(code == 0, output);
         }
         Restart(ChatGpt, Claude, Viewer, Phone);
+    }
+
+    /// <summary>簽發在指定時刻到期的後台憑證，重新啟動後使用。到期日依測試時鐘決定，結果才不會隨執行日期改變。</summary>
+    public void Certify(DateTimeOffset expires)
+    {
+        using var rsa = System.Security.Cryptography.RSA.Create(2048);
+        var request = new System.Security.Cryptography.X509Certificates.CertificateRequest($"CN={PageHost}", rsa,
+            System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1);
+        using var signed = request.CreateSelfSigned(Clock.Now.AddYears(-1), expires);
+        File.WriteAllText(Path.Combine(_directory, "admin.crt"), signed.ExportCertificatePem());
+        File.WriteAllText(Path.Combine(_directory, "admin.pem"), rsa.ExportPkcs8PrivateKeyPem());
     }
 
     /// <summary>以指定網域連到後台或公開的連接埠，保留 Cookie，並接受測試簽發的憑證。</summary>
@@ -418,6 +423,16 @@ public sealed class TestApp : IDisposable
 
     /// <summary>備份、匯入等主機工具使用的路徑，與服務相同。</summary>
     public StoragePaths Paths => new(DatabasePath, Path.Combine(_directory, "backups"));
+
+    /// <summary>等候啟動後的每日備份完成，之後的備份狀態才是固定的。</summary>
+    public async Task<BackupStore> BackedUp()
+    {
+        var store = new BackupStore(Paths, Clock);
+        for (var i = 0; i < 200 && store.List().Count == 0; i++)
+            await System.Threading.Tasks.Task.Delay(50);
+        Assert.NotEmpty(store.List());
+        return store;
+    }
 
     /// <summary>持有一條連線，代表服務正在使用資料庫。平行測試會清空共用的連線池，因此不能依賴服務本身的連線。</summary>
     public SqliteConnection Hold()

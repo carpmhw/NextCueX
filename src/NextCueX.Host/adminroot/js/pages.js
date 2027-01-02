@@ -1,5 +1,5 @@
 import { api } from './api.js';
-import { $, ago, busy, button, el, field, flag, timeOf } from './ui.js';
+import { busy, button, el, field, flag, timeOf } from './ui.js';
 
 const ACTIONS = {
   Initialize: '建立管理員', ImportClients: '匯入', ResetPassword: '在主機重設密碼', Login: '登入', Logout: '登出', ChangePassword: '修改密碼',
@@ -18,20 +18,9 @@ const RESULTS = {
 };
 
 // 一筆紀錄。未列出的代碼直接顯示，日後新增時不會變成空白。
-const entry = item => el('li', { class: 'entry' }, timeOf(item.occurredAtUtc),
+export const entry = item => el('li', { class: 'entry' }, timeOf(item.occurredAtUtc),
   el('span', {}, `${ACTIONS[item.action] ?? item.action}${item.target ? `「${item.target}」` : ' Client'}`, item.detail && el('small', {}, item.detail)),
   item.result === 'OK' ? el('small', {}, '成功') : item.result === 'NOTIFY_UNKNOWN' ? el('small', {}, '結果未知') : el('small', { class: 'error' }, `失敗：${RESULTS[item.result] ?? item.result}`));
-
-// 總覽：統計、最近存取與最近五筆操作。
-export async function renderOverview(page, list) {
-  const { items } = await api('GET', '/audit?limit=5');
-  const latest = list.items.filter(c => c.lastAccessAtUtc).sort((a, b) => b.lastAccessAtUtc.localeCompare(a.lastAccessAtUtc))[0];
-  const totals = [['全部 Client', list.total], ['啟用中', list.enabled], ['已停用', list.disabled], ['可寫入', list.writable]];
-  page.append(
-    el('div', { class: 'totals' }, totals.map(([name, count]) => el('dl', {}, el('dt', {}, name), el('dd', {}, String(count))))),
-    el('p', {}, latest ? `最近存取：${latest.name}，${ago(latest.lastAccessAtUtc)}` : '尚無存取紀錄'),
-    el('section', { class: 'panel pad gap' }, el('h2', {}, '最近操作'), el('ol', { class: 'entries' }, items.map(entry))));
-}
 
 const PAGE_SIZE = 50;
 
