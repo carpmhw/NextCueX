@@ -59,7 +59,8 @@ public sealed partial class WorkspacePageTests
         await Expect(Sheet(page).GetByLabel("標題")).ToHaveValueAsync("待辦 1");
         await Button(page, "關閉").ClickAsync();
 
-        await page.RunAndWaitForRequestAsync(() => Tab(page, "今天").ClickAsync(), "**/api/summary");
+        await Tab(page, "今天").ClickAsync();
+        await Expect(Button(page, "重試")).ToBeVisibleAsync(); // 確定這次讀取已失敗才恢復連線，太早恢復會直接讀到內容
         await page.UnrouteAllAsync(new() { Behavior = UnrouteBehavior.Wait });
         await Button(page, "再讀一次").ClickAsync();
         await Shows(page, [today]);
